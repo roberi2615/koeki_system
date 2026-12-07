@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="60;url={{ url_for('kiosk') }}">{% endblock %}
+{% block title %}打刻 - {{ user.name }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-sm-8 col-md-6 text-center">
+    <h1 class="h2 mb-2">{{ user.name }}さん</h1>
+    <p class="text-muted mb-4">
+      {% if record is none %}まだ出勤していません
+      {% elif record.clock_out is none %}{{ record.clock_in.strftime('%H:%M') }} に出勤済み
+      {% else %}今日は退勤済みです({{ record.clock_in.strftime('%H:%M') }}〜{{ record.clock_out.strftime('%H:%M') }})
+      {% endif %}
+    </p>
+    {% if record is none or record.clock_out is none %}
+    <form method="post">
+      <input name="pin" type="password" inputmode="numeric" pattern="\d{4}" maxlength="4" required autofocus
+             class="form-control form-control-lg text-center fs-1 mb-4" placeholder="暗証番号(4桁)" autocomplete="off">
+      {% if record is none %}
+      <button name="action" value="in" class="btn btn-primary btn-lg w-100 py-3 fs-2">出勤</button>
+      {% else %}
+      <button name="action" value="out" class="btn btn-success btn-lg w-100 py-3 fs-2">退勤</button>
+      {% endif %}
+    </form>
+    {% endif %}
+    <a href="{{ url_for('kiosk') }}" class="btn btn-link mt-4">戻る</a>
+  </div>
+</div>
+{% endblock %}

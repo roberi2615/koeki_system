@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}修正履歴{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">修正履歴</h1>
+<div class="table-responsive">
+<table class="table table-sm bg-white align-middle">
+  <thead><tr><th>修正日時</th><th>修正者</th><th>対象</th><th>操作</th><th>修正前</th><th>修正後</th><th>理由</th></tr></thead>
+  <tbody>
+  {% for e in edits %}
+    <tr>
+      <td class="text-nowrap">{{ e.edited_at.strftime('%Y/%m/%d %H:%M') }}</td>
+      <td>{{ e.editor.name }}</td>
+      <td class="text-nowrap">{{ e.target_user.name }} {{ e.work_date.strftime('%m/%d') }}</td>
+      <td>
+        {% if e.action == 'create' %}<span class="badge text-bg-primary">追加</span>
+        {% elif e.action == 'update' %}<span class="badge text-bg-secondary">修正</span>
+        {% else %}<span class="badge text-bg-danger">削除</span>{% endif %}
+      </td>
+      <td class="small">{{ e.before_json | record_text }}</td>
+      <td class="small">{{ e.after_json | record_text }}</td>
+      <td class="small">{{ e.reason }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="text-center text-muted">修正履歴はありません</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="small text-muted">新しい順に最大200件を表示しています。</p>
+{% endblock %}

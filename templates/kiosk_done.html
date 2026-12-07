@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="5;url={{ url_for('kiosk') }}">{% endblock %}
+{% block title %}{{ label }}しました{% endblock %}
+{% block content %}
+<div class="text-center py-5">
+  <p class="display-5">{{ user.name }}さん</p>
+  <p class="display-3 fw-bold">{{ time.hour }}:{{ '%02d' % time.minute }} {{ label }}しました</p>
+  <a href="{{ url_for('kiosk') }}" class="btn btn-link mt-4">トップへ戻る(5秒後に自動で戻ります)</a>
+</div>
+{% endblock %}

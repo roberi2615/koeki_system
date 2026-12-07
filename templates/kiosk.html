@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}打刻{% endblock %}
+{% block content %}
+<h1 class="h3 text-center mb-4">名前をタップしてください</h1>
+<div class="row g-3">
+  {% for user in users %}
+  <div class="col-6 col-md-4 col-lg-3">
+    <a href="{{ url_for('kiosk_punch', user_id=user.id) }}" class="btn btn-outline-primary w-100 py-4 fs-3">{{ user.name }}</a>
+  </div>
+  {% else %}
+  <p class="text-center text-muted">打刻できる従業員がいません。管理者が暗証番号を設定してください。</p>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}管理{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">今日の出勤状況</h1>
+<div class="table-responsive">
+<table class="table table-sm bg-white">
+  <thead><tr><th>名前</th><th>出勤</th><th>退勤</th><th>状態</th></tr></thead>
+  <tbody>
+  {% for user, r in today %}
+    <tr>
+      <td>{{ user.name }}</td>
+      <td>{{ r.clock_in.strftime('%H:%M') if r else '' }}</td>
+      <td>{{ r.clock_out.strftime('%H:%M') if r and r.clock_out else '' }}</td>
+      <td>
+        {% if r is none %}<span class="badge text-bg-secondary">未出勤</span>
+        {% elif r.clock_out is none %}<span class="badge text-bg-primary">勤務中</span>
+        {% else %}<span class="badge text-bg-success">退勤済み</span>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2 class="h5 mt-4">退勤の打刻忘れ</h2>
+{% if forgotten %}
+<ul class="list-group">
+  {% for r in forgotten %}
+  <li class="list-group-item d-flex justify-content-between align-items-center">
+    <span>{{ r.work_date.strftime('%m/%d') }}({{ r.work_date | wd }}) {{ r.user.name }}さん 出勤 {{ r.clock_in.strftime('%H:%M') }}</span>
+    <a href="{{ url_for('admin_record_edit', record_id=r.id) }}" class="btn btn-outline-primary btn-sm">修正</a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-muted">ありません</p>
+{% endif %}
+{% endblock %}

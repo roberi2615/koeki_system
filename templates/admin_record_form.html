@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ '記録の修正' if record else '記録の追加' }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-8 col-lg-6">
+    <h1 class="h4 mb-3">{{ user.name }}さん {{ '記録の修正' if record else '記録の追加' }}</h1>
+    <form method="post" class="card card-body">
+      <label class="form-label">勤務日
+        {% if record %}
+        <input type="date" value="{{ form.work_date }}" class="form-control" disabled>
+        {% else %}
+        <input type="date" name="work_date" value="{{ form.work_date }}" class="form-control" required>
+        {% endif %}
+      </label>
+      <div class="row">
+        <label class="form-label col">出勤
+          <input type="time" name="clock_in" value="{{ form.clock_in }}" class="form-control" required>
+        </label>
+        <label class="form-label col">退勤
+          <input type="time" name="clock_out" value="{{ form.clock_out }}" class="form-control">
+        </label>
+      </div>
+      <div class="form-check mb-3">
+        <input type="checkbox" name="is_holiday_work" id="holiday" class="form-check-input" {% if form.is_holiday_work %}checked{% endif %}>
+        <label for="holiday" class="form-check-label">休日出勤</label>
+      </div>
+      {% if user.employment_type == 'fulltime' %}
+      <div class="form-check mb-3">
+        <input type="checkbox" name="is_half_day" id="half" class="form-check-input" {% if form.is_half_day %}checked{% endif %}>
+        <label for="half" class="form-check-label">半日扱い(日給の半分を支給)</label>
+        <div class="form-text">チェックしない場合は、短時間の勤務でも1日分(有給扱い)を支給します。</div>
+      </div>
+      {% endif %}
+      <label class="form-label">備考
+        <input name="note" value="{{ form.note }}" class="form-control">
+      </label>
+      <label class="form-label">修正理由(必須)
+        <input name="reason" value="{{ form.reason }}" class="form-control" required placeholder="例: 退勤の打刻忘れ(本人申告)">
+      </label>
+      <div class="d-flex gap-2 mt-2">
+        <button class="btn btn-primary">保存</button>
+        <a href="{{ url_for('admin_records', user_id=user.id, month=form.work_date[:7]) }}" class="btn btn-outline-secondary">戻る</a>
+        {% if record %}
+        <button formaction="{{ url_for('admin_record_delete', record_id=record.id) }}" class="btn btn-outline-danger ms-auto"
+                onclick="return confirm('この記録を削除しますか?')">削除</button>
+        {% endif %}
+      </div>
+      <p class="small text-muted mt-2 mb-0">保存・削除すると、修正理由と変更内容が修正履歴に残ります。</p>
+    </form>
+  </div>
+</div>
+{% endblock %}

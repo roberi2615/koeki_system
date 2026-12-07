@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}自分の勤務一覧{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <a href="{{ url_for('my_records', month=prev_month) }}" class="btn btn-outline-secondary btn-sm">&lt; 前の月</a>
+  <h1 class="h4 m-0">{{ month.year }}年{{ month.month }}月の勤務</h1>
+  <a href="{{ url_for('my_records', month=next_month) }}" class="btn btn-outline-secondary btn-sm">次の月 &gt;</a>
+</div>
+
+{% if summary %}
+<div class="row g-2 mb-3 text-center">
+  <div class="col-4"><div class="card card-body py-2"><small class="text-muted">出勤日数</small><span class="fs-5">{{ summary.work_days }}日</span>{% if summary.half_days %}<small class="d-block text-muted">うち半日扱い{{ summary.half_days }}日</small>{% endif %}</div></div>
+  <div class="col-4"><div class="card card-body py-2"><small class="text-muted">勤務時間</small><span class="fs-5">{{ summary.total_minutes | hm }}</span></div></div>
+  <div class="col-4"><div class="card card-body py-2"><small class="text-muted">{{ '給与(確定)' if summary.closed else '給与見込み' }}</small><span class="fs-5">{{ "{:,}".format(summary.total_pay) }}円</span></div></div>
+</div>
+{% endif %}
+
+<div class="table-responsive">
+<table class="table table-sm bg-white">
+  <thead><tr><th>日付</th><th>出勤</th><th>退勤</th><th>勤務時間</th><th></th></tr></thead>
+  <tbody>
+  {% for r, minutes in rows %}
+    <tr>
+      <td>{{ r.work_date.day }}日({{ r.work_date | wd }})</td>
+      <td>{{ r.clock_in.strftime('%H:%M') }}</td>
+      <td>{{ r.clock_out.strftime('%H:%M') if r.clock_out else '—' }}</td>
+      <td>{{ minutes | hm }}</td>
+      <td>{% if r.is_holiday_work %}<span class="badge text-bg-warning">休日出勤</span>{% endif %}
+          {% if r.is_half_day %}<span class="badge text-bg-info">半日扱い</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="text-center text-muted">記録がありません</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="small text-muted">勤務時間は12:00〜13:00の休憩を除いた時間です。給与見込みは確定前の参考値です。</p>
+{% endblock %}

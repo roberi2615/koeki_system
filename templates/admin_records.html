@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}勤務一覧{% endblock %}
+{% block content %}
+{% if user is none %}
+<p class="text-muted">従業員が登録されていません。</p>
+{% else %}
+<form method="get" class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <select name="user_id" class="form-select w-auto" onchange="this.form.submit()">
+    {% for u in employees %}
+    <option value="{{ u.id }}" {% if u.id == user.id %}selected{% endif %}>{{ u.name }}{% if not u.is_active %}(退職){% endif %}</option>
+    {% endfor %}
+  </select>
+  <input type="month" name="month" value="{{ month.strftime('%Y-%m') }}" class="form-control w-auto" onchange="this.form.submit()">
+  <a href="{{ url_for('admin_records', user_id=user.id, month=prev_month) }}" class="btn btn-outline-secondary btn-sm">&lt; 前の月</a>
+  <a href="{{ url_for('admin_records', user_id=user.id, month=next_month) }}" class="btn btn-outline-secondary btn-sm">次の月 &gt;</a>
+</form>
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <h1 class="h4 m-0">{{ user.name }}さん {{ month.year }}年{{ month.month }}月</h1>
+  {% if not closed %}
+  <a href="{{ url_for('admin_record_new', user_id=user.id) }}" class="btn btn-primary btn-sm">記録を追加</a>
+  {% endif %}
+</div>
+{% if closed %}<div class="alert alert-secondary py-2">この月は給与を確定済みのため、修正できません。</div>{% endif %}
+
+{% if summary %}
+<div class="row g-2 mb-3 text-center">
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">出勤日数</small><span class="fs-5">{{ summary.work_days }}日</span>{% if summary.half_days %}<small class="d-block text-muted">うち半日扱い{{ summary.half_days }}日</small>{% endif %}</div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">勤務時間</small><span class="fs-5">{{ summary.total_minutes | hm }}</span></div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">休日出勤</small><span class="fs-5">{{ summary.holiday_work_days }}日</span></div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">給与({{ '確定' if summary.closed else '未確定' }})</small><span class="fs-5">{{ "{:,}".format(summary.total_pay) }}円</span></div></div>
+</div>
+{% endif %}
+
+<div class="table-responsive">
+<table class="table table-sm bg-white align-middle">
+  <thead><tr><th>日付</th><th>出勤</th><th>退勤</th><th>勤務時間</th><th></th><th>備考</th><th></th></tr></thead>
+  <tbody>
+  {% for r, minutes in rows %}
+    <tr {% if r.clock_out is none and r.work_date < r.work_date.today() %}class="table-danger"{% endif %}>
+      <td>{{ r.work_date.day }}日({{ r.work_date | wd }})</td>
+      <td>{{ r.clock_in.strftime('%H:%M') }}</td>
+      <td>{{ r.clock_out.strftime('%H:%M') if r.clock_out else '—' }}</td>
+      <td>{{ minutes | hm }}</td>
+      <td>{% if r.is_holiday_work %}<span class="badge text-bg-warning">休日出勤</span>{% endif %}
+          {% if r.is_half_day %}<span class="badge text-bg-info">半日扱い</span>{% endif %}</td>
+      <td class="small">{{ r.note or '' }}</td>
+      <td>{% if not closed %}<a href="{{ url_for('admin_record_edit', record_id=r.id) }}" class="btn btn-outline-primary btn-sm">修正</a>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="text-center text-muted">記録がありません</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="small text-muted">赤い行は退勤の打刻忘れです。</p>
+{% endif %}
+{% endblock %}
