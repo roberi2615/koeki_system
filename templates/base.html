@@ -12,12 +12,13 @@
   <nav class="navbar navbar-dark bg-dark mb-3">
     <div class="container">
       <a class="navbar-brand" href="{{ url_for('index') }}">タイムカード</a>
-      <div class="d-flex align-items-center gap-3 text-light">
+      <div class="d-flex flex-wrap align-items-center gap-3 text-light">
         {% if current_user.is_admin %}
         <a class="link-light" href="{{ url_for('admin_index') }}">今日</a>
         <a class="link-light" href="{{ url_for('admin_records') }}">勤務一覧</a>
         <a class="link-light" href="{{ url_for('admin_edits') }}">修正履歴</a>
         <a class="link-light" href="{{ url_for('admin_export') }}">データ出力</a>
+        <a class="link-light" href="{{ url_for('admin_users') }}">アカウント</a>
         {% endif %}
         {% if current_user.employment_type %}<a class="link-light" href="{{ url_for('my_records') }}">自分の記録</a>{% endif %}
         <span>{{ current_user.name }}さん</span>

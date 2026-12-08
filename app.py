@@ -9,8 +9,8 @@ from flask_login import LoginManager, current_user, login_required, login_user, 
 
 import calc
 import export
-from models import (EMPLOYMENT_LABELS, FULLTIME, PARTTIME, ROLE_ADMIN, RecordEdit, Setting, TimeRecord, User,
-                    add_missing_columns, db)
+from models import (EMPLOYMENT_LABELS, FULLTIME, PARTTIME, ROLE_ADMIN, ROLE_EMPLOYEE, RecordEdit, Setting,
+                    TimeRecord, User, add_missing_columns, db)
 
 app = Flask(__name__, instance_relative_config=True)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -27,7 +27,9 @@ login_manager.login_message = "ログインしてください"
 
 @login_manager.user_loader
 def load_user(user_id):
-    return db.session.get(User, int(user_id))
+    # 退職(無効)にした人は、ログイン中でも次の操作からログアウト扱いにする
+    user = db.session.get(User, int(user_id))
+    return user if user and user.is_active else None
 
 
 def admin_required(view):
@@ -524,6 +526,154 @@ def admin_export_format():
                            encodings=export.ENCODINGS, date_formats=export.DATE_FORMATS,
                            clock_formats=export.CLOCK_FORMATS, units=export.DURATION_UNITS,
                            flag_styles=export.FLAG_STYLES)
+
+
+# ---------- 管理者: アカウント管理(A6/A7) ----------
+
+PASSWORD_MIN_LENGTH = 4
+ROLE_LABELS = {ROLE_ADMIN: "管理者", ROLE_EMPLOYEE: "従業員"}
+
+
+@app.route("/admin/users")
+@admin_required
+def admin_users():
+    retired = request.args.get("show") == "retired"
+    users = (User.query.filter(User.is_active.is_(not retired))
+             .order_by(User.display_order, User.id).all())
+    return render_template("admin_users.html", users=users, retired=retired, now=datetime.now(),
+                           role_labels=ROLE_LABELS)
+
+
+def read_user_form() -> dict:
+    f = request.form
+    return {
+        "name": f.get("name", "").strip(),
+        "login_id": f.get("login_id", "").strip(),
+        "employee_code": f.get("employee_code", "").strip(),
+        "role": f.get("role", ""),
+        "employment_type": f.get("employment_type", ""),
+        "display_order": f.get("display_order", "").strip(),
+        "is_active": f.get("is_active") == "on",
+        "password": f.get("password", ""),
+        "pin": f.get("pin", "").strip(),
+        "clear_pin": f.get("clear_pin") == "on",
+        "unlock_pin": f.get("unlock_pin") == "on",
+    }
+
+
+def form_from_user(user: User) -> dict:
+    return {
+        "name": user.name, "login_id": user.login_id, "employee_code": user.employee_code or "",
+        "role": user.role, "employment_type": user.employment_type or "",
+        "display_order": str(user.display_order), "is_active": user.is_active,
+        "password": "", "pin": "", "clear_pin": False, "unlock_pin": False,
+    }
+
+
+def apply_user_form(user: User, form: dict) -> str | None:
+    """フォームの値を検証して user に反映する。問題があればエラーメッセージを返す。user.id が None なら新規"""
+    is_new = user.id is None
+    is_self = not is_new and user.id == current_user.id
+    employment_type = form["employment_type"] or None
+    if not form["name"]:
+        return "名前を入力してください"
+    if not form["login_id"]:
+        return "ログインIDを入力してください"
+    same_login = User.query.filter_by(login_id=form["login_id"]).first()
+    if same_login and same_login.id != user.id:
+        return "このログインIDはすでに使われています"
+    if form["role"] not in ROLE_LABELS:
+        return "権限を選んでください"
+    if employment_type not in (None, *EMPLOYMENT_LABELS):
+        return "雇用区分を選んでください"
+    if form["role"] == ROLE_EMPLOYEE and employment_type is None:
+        return "従業員は雇用区分を選んでください"
+    if employment_type and not form["employee_code"]:
+        return "打刻する人(雇用区分がある人)は社員番号を入力してください。給与ソフトの従業員コードと同じにします"
+    if form["employee_code"]:
+        same_code = User.query.filter_by(employee_code=form["employee_code"]).first()
+        if same_code and same_code.id != user.id:
+            return f"この社員番号はすでに {same_code.name} さんに使われています"
+    try:
+        display_order = int(form["display_order"] or 0)
+    except ValueError:
+        return "表示順は数字で入力してください"
+    if is_new and not form["password"]:
+        return "パスワードを入力してください"
+    if form["password"] and len(form["password"]) < PASSWORD_MIN_LENGTH:
+        return f"パスワードは{PASSWORD_MIN_LENGTH}文字以上にしてください"
+    if form["pin"] and not (len(form["pin"]) == 4 and form["pin"].isdigit()):
+        return "暗証番号は4桁の数字にしてください"
+    if form["pin"] and employment_type is None:
+        return "暗証番号は打刻する人(雇用区分がある人)だけ設定できます"
+    if is_self and form["role"] != ROLE_ADMIN:
+        return "自分の権限は管理者から変えられません"
+    if is_self and not form["is_active"]:
+        return "自分を退職(無効)にはできません"
+
+    user.name = form["name"]
+    user.login_id = form["login_id"]
+    user.employee_code = form["employee_code"] or None
+    user.role = form["role"]
+    user.employment_type = employment_type
+    user.display_order = display_order
+    user.is_active = form["is_active"]
+    if form["password"]:
+        user.set_password(form["password"])
+    if form["pin"]:
+        user.set_pin(form["pin"])  # 失敗回数とロックも元に戻る
+    elif form["clear_pin"] or employment_type is None:
+        user.pin_hash = None  # 打刻画面に出なくなる
+    if form["unlock_pin"]:
+        user.pin_failed_count = 0
+        user.pin_locked_until = None
+    return None
+
+
+@app.route("/admin/users/new", methods=["GET", "POST"])
+@admin_required
+def admin_user_new():
+    if request.method == "POST":
+        form = read_user_form()
+        user = User()
+        error = apply_user_form(user, form)
+        if error:
+            flash(error, "danger")
+        else:
+            db.session.add(user)
+            db.session.commit()
+            flash(f"{user.name}さんのアカウントを作成しました", "success")
+            return redirect(url_for("admin_users"))
+    else:
+        next_order = (db.session.query(db.func.max(User.display_order)).scalar() or 0) + 1
+        form = {"name": "", "login_id": "", "employee_code": "", "role": ROLE_EMPLOYEE,
+                "employment_type": PARTTIME, "display_order": str(next_order), "is_active": True,
+                "password": "", "pin": "", "clear_pin": False, "unlock_pin": False}
+    form["password"] = form["pin"] = ""  # 入力し直してもらう(画面に残さない)
+    return render_template("admin_user_form.html", form=form, user=None, role_labels=ROLE_LABELS,
+                           employment_labels=EMPLOYMENT_LABELS, min_length=PASSWORD_MIN_LENGTH)
+
+
+@app.route("/admin/users/<int:user_id>/edit", methods=["GET", "POST"])
+@admin_required
+def admin_user_edit(user_id):
+    user = db.get_or_404(User, user_id)
+    if request.method == "POST":
+        form = read_user_form()
+        error = apply_user_form(user, form)
+        if error:
+            db.session.rollback()  # 途中まで反映した値を捨てる
+            flash(error, "danger")
+        else:
+            db.session.commit()
+            flash(f"{user.name}さんのアカウントを保存しました", "success")
+            return redirect(url_for("admin_users", show=None if user.is_active else "retired"))
+    else:
+        form = form_from_user(user)
+    form["password"] = form["pin"] = ""
+    return render_template("admin_user_form.html", form=form, user=user, role_labels=ROLE_LABELS,
+                           employment_labels=EMPLOYMENT_LABELS, min_length=PASSWORD_MIN_LENGTH,
+                           now=datetime.now())
 
 
 # ---------- 初期データ ----------
