@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ 'アカウントの編集' if user else 'アカウントの追加' }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-8 col-lg-6">
+    <h1 class="h4 mb-3">{{ user.name ~ 'さんのアカウント' if user else 'アカウントの追加' }}</h1>
+    <form method="post" class="card card-body" autocomplete="off">
+      <label class="form-label">名前(打刻画面に表示)
+        <input name="name" value="{{ form.name }}" class="form-control" required maxlength="50">
+      </label>
+      <div class="row">
+        <label class="form-label col">ログインID
+          <input name="login_id" value="{{ form.login_id }}" class="form-control" required maxlength="50">
+        </label>
+        <label class="form-label col">社員番号
+          <input name="employee_code" value="{{ form.employee_code }}" class="form-control" maxlength="20">
+        </label>
+      </div>
+      <div class="form-text mt-n2 mb-3">社員番号は給与ソフトの従業員コードと同じにします(出力データに入ります)。打刻する人は必須です。</div>
+
+      <div class="row">
+        <label class="form-label col">権限
+          <select name="role" class="form-select">
+            {% for key, label in role_labels.items() %}<option value="{{ key }}" {% if form.role == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="form-label col">雇用区分
+          <select name="employment_type" class="form-select">
+            <option value="" {% if not form.employment_type %}selected{% endif %}>なし(打刻しない管理者)</option>
+            {% for key, label in employment_labels.items() %}<option value="{{ key }}" {% if form.employment_type == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="form-text mt-n2 mb-3">管理者は全員分の閲覧・修正・データ出力ができます。家族が自分でも打刻する場合は、権限を管理者にして雇用区分も選びます。</div>
+
+      <div class="row">
+        <label class="form-label col-6">表示順
+          <input type="number" name="display_order" value="{{ form.display_order }}" class="form-control">
+        </label>
+        <div class="col-6 d-flex align-items-end mb-3">
+          <div class="form-check">
+            <input type="checkbox" name="is_active" id="is_active" class="form-check-input" {% if form.is_active %}checked{% endif %}>
+            <label for="is_active" class="form-check-label">在籍中</label>
+          </div>
+        </div>
+      </div>
+
+      <hr>
+      <label class="form-label">パスワード{{ '(変える場合だけ入力)' if user else '' }}
+        <input type="password" name="password" class="form-control" minlength="{{ min_length }}" {% if not user %}required{% endif %} autocomplete="new-password">
+      </label>
+      <div class="form-text mt-n2 mb-3">{{ min_length }}文字以上。従業員が自分の記録を見るときのログインに使います。</div>
+
+      <label class="form-label">打刻用の暗証番号(4桁){{ '(変える場合だけ入力)' if user and user.pin_hash else '' }}
+        <input name="pin" class="form-control" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off">
+      </label>
+      {% if user %}
+      <div class="small mb-2">
+        今の状態:
+        {% if user.pin_hash is none %}未設定(打刻画面に表示されません)
+        {% elif user.is_pin_locked(now) %}<span class="text-danger">ロック中({{ user.pin_locked_until.strftime('%H:%M') }} まで)</span>
+        {% else %}設定済み{% endif %}
+      </div>
+      {% if user.pin_hash and user.is_pin_locked(now) %}
+      <div class="form-check mb-2">
+        <input type="checkbox" name="unlock_pin" id="unlock_pin" class="form-check-input">
+        <label for="unlock_pin" class="form-check-label">ロックを解除する</label>
+      </div>
+      {% endif %}
+      {% if user.pin_hash %}
+      <div class="form-check mb-2">
+        <input type="checkbox" name="clear_pin" id="clear_pin" class="form-check-input">
+        <label for="clear_pin" class="form-check-label">暗証番号を削除する(打刻画面に表示しない)</label>
+      </div>
+      {% endif %}
+      {% endif %}
+      <div class="form-text mb-3">暗証番号を設定した在籍中の人が打刻画面に並びます。雇用区分が「なし」の人には設定できません。</div>
+
+      <div class="d-flex gap-2">
+        <button class="btn btn-primary">保存</button>
+        <a href="{{ url_for('admin_users') }}" class="btn btn-outline-secondary">戻る</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}アカウント一覧{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 m-0">アカウント一覧</h1>
+  <a href="{{ url_for('admin_user_new') }}" class="btn btn-primary btn-sm">アカウントを追加</a>
+</div>
+
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {% if not retired %}active{% endif %}" href="{{ url_for('admin_users') }}">在籍中</a></li>
+  <li class="nav-item"><a class="nav-link {% if retired %}active{% endif %}" href="{{ url_for('admin_users', show='retired') }}">退職者</a></li>
+</ul>
+
+<div class="table-responsive">
+<table class="table table-sm bg-white align-middle">
+  <thead><tr><th>表示順</th><th>社員番号</th><th>名前</th><th>ログインID</th><th>権限</th><th>雇用区分</th><th>打刻</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+    <tr>
+      <td>{{ u.display_order }}</td>
+      <td>{% if u.employee_code %}{{ u.employee_code }}{% elif u.employment_type %}<span class="badge text-bg-danger">未設定</span>{% endif %}</td>
+      <td>{{ u.name }}{% if u.id == current_user.id %} <small class="text-muted">(自分)</small>{% endif %}</td>
+      <td>{{ u.login_id }}</td>
+      <td>{{ role_labels[u.role] }}</td>
+      <td>{{ u.employment_label or '—' }}</td>
+      <td>
+        {% if u.pin_hash is none %}<span class="text-muted small">暗証番号なし</span>
+        {% elif u.is_pin_locked(now) %}<span class="badge text-bg-warning">ロック中</span>
+        {% else %}<span class="badge text-bg-success">打刻できる</span>{% endif %}
+      </td>
+      <td><a href="{{ url_for('admin_user_edit', user_id=u.id) }}" class="btn btn-outline-primary btn-sm">編集</a></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="text-center text-muted">{{ '退職者はいません' if retired else 'アカウントがありません' }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="small text-muted">打刻画面には、在籍中で暗証番号を設定した人が表示順に並びます。退職した人は削除せず「在籍中」のチェックを外します(過去の記録は残り、出力にも使えます)。</p>
+{% endblock %}
