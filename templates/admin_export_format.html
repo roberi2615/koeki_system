@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}出力形式の設定{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 m-0">出力形式の設定</h1>
+  <a href="{{ url_for('admin_export') }}" class="btn btn-outline-secondary btn-sm">データ出力へ戻る</a>
+</div>
+<p class="small text-muted">給与ソフトの取込フォーマットに合わせて、出力する列・並び順・見出し・表記を変えられます。保存した形式は次回以降の出力すべてに使われます。</p>
+
+<form method="post">
+  <div class="card card-body mb-3">
+    <h2 class="h6">ファイル全体</h2>
+    <div class="row g-3">
+      <label class="col-6 col-md-3">文字コード
+        <select name="encoding" class="form-select">
+          {% for key, label in encodings.items() %}<option value="{{ key }}" {% if fmt.encoding == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="col-6 col-md-3">日付
+        <select name="date_format" class="form-select">
+          {% for key, label in date_formats.items() %}<option value="{{ key }}" {% if fmt.date_format == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="col-6 col-md-3">時刻
+        <select name="clock_format" class="form-select">
+          {% for key, label in clock_formats.items() %}<option value="{{ key }}" {% if fmt.clock_format == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="col-6 col-md-3">半日・休日出勤などの印
+        <select name="flag_style" class="form-select">
+          {% for key, (yes, no) in flag_styles.items() %}<option value="{{ key }}" {% if fmt.flag_style == key %}selected{% endif %}>あり「{{ yes }}」/ なし「{{ no or '空欄' }}」</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="form-check mt-3">
+      <input type="checkbox" name="header_row" id="header_row" class="form-check-input" {% if fmt.header_row %}checked{% endif %}>
+      <label for="header_row" class="form-check-label">1行目に見出しを出力する</label>
+    </div>
+  </div>
+
+  {% for kind, rows in tables.items() %}
+  <div class="card card-body mb-3">
+    <h2 class="h6">{{ kinds[kind] }}の列</h2>
+    <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>出力</th><th style="width: 6em">順番</th><th>項目</th><th>見出し</th><th>表記</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        {% set p = kind ~ '-' ~ r.key %}
+        <tr>
+          <td><input type="checkbox" name="{{ p }}-on" class="form-check-input" {% if r.on %}checked{% endif %} aria-label="{{ r.label }}を出力する"></td>
+          <td><input type="number" name="{{ p }}-order" value="{{ r.order }}" min="0" class="form-control form-control-sm"></td>
+          <td>{{ r.label }}</td>
+          <td><input name="{{ p }}-header" value="{{ r.header }}" class="form-control form-control-sm" placeholder="{{ r.label }}"></td>
+          <td>
+            {% if r.type == 'duration' %}
+            <select name="{{ p }}-unit" class="form-select form-select-sm">
+              {% for key, label in units.items() %}<option value="{{ key }}" {% if r.unit == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            {% elif r.type == 'date' %}<span class="small text-muted">上の「日付」</span>
+            {% elif r.type == 'clock' %}<span class="small text-muted">上の「時刻」</span>
+            {% elif r.type == 'flag' %}<span class="small text-muted">上の「印」</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="small text-muted mt-2 mb-0">チェックした列を、順番の数字が小さい順に出力します。見出しが空なら項目名を使います。</p>
+  </div>
+  {% endfor %}
+
+  <div class="d-flex gap-2">
+    <button class="btn btn-primary">保存</button>
+    <button name="reset" value="1" class="btn btn-outline-danger ms-auto" formnovalidate
+            onclick="return confirm('出力形式を初期設定に戻しますか?')">初期設定に戻す</button>
+  </div>
+</form>
+{% endblock %}

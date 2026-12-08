@@ -17,7 +17,7 @@
         <a class="link-light" href="{{ url_for('admin_index') }}">今日</a>
         <a class="link-light" href="{{ url_for('admin_records') }}">勤務一覧</a>
         <a class="link-light" href="{{ url_for('admin_edits') }}">修正履歴</a>
-        <a class="link-light" href="{{ url_for('admin_payroll') }}">給与計算</a>
+        <a class="link-light" href="{{ url_for('admin_export') }}">データ出力</a>
         {% endif %}
         {% if current_user.employment_type %}<a class="link-light" href="{{ url_for('my_records') }}">自分の記録</a>{% endif %}
         <span>{{ current_user.name }}さん</span>

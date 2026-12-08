@@ -10,17 +10,16 @@ db = SQLAlchemy()
 
 ROLE_ADMIN = "admin"
 ROLE_EMPLOYEE = "employee"
-FULLTIME = "fulltime"  # 正社員(日給)
-PARTTIME = "parttime"  # パート(時給)
+FULLTIME = "fulltime"  # 正社員
+PARTTIME = "parttime"  # パート
+EMPLOYMENT_LABELS = {FULLTIME: "正社員", PARTTIME: "パート"}
 
 PIN_MAX_FAILS = 5      # この回数続けて間違えたらロック
 PIN_LOCK_MINUTES = 5
 
 DEFAULT_SETTINGS = {
-    "holiday_allowance_type": "fixed",  # fixed: 1日あたり定額 / rate: 割増率
-    "holiday_allowance_value": "0",
-    "closed_weekdays": "6",             # 月曜=0 ... 日曜=6、カンマ区切り
-    "pay_unit_minutes": "15",
+    "closed_weekdays": "6",  # 定休日。月曜=0 ... 日曜=6、カンマ区切り
+    "export_format": "",     # データ出力の形式(JSON)。空なら export.DEFAULT_FORMAT
 }
 
 
@@ -40,15 +39,16 @@ class User(UserMixin, db.Model):
             f"employment_type IS NULL OR employment_type IN ('{FULLTIME}', '{PARTTIME}')",
             name="ck_users_employment_type",
         ),
-        CheckConstraint("wage IS NULL OR wage >= 0", name="ck_users_wage"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
     login_id = db.Column(db.String(50), unique=True, nullable=False)
+    # 給与ソフト側の従業員コードと一致させる。打刻しない管理者はNULL
+    # (既存DBへ ALTER TABLE で足すため UNIQUE 制約は付けず、アプリ側で重複を防ぐ)
+    employee_code = db.Column(db.String(20))
     name = db.Column(db.String(50), nullable=False)
     role = db.Column(db.String(20), nullable=False, default=ROLE_EMPLOYEE)
     employment_type = db.Column(db.String(20))  # 打刻しない管理者はNULL
-    wage = db.Column(db.Integer)                # 正社員は日給、パートは時給(円)
     password_hash = db.Column(db.String(255), nullable=False)
     pin_hash = db.Column(db.String(255))
     pin_failed_count = db.Column(db.Integer, nullable=False, default=0)
@@ -59,6 +59,10 @@ class User(UserMixin, db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
     time_records = db.relationship("TimeRecord", back_populates="user", order_by="TimeRecord.work_date")
+
+    @property
+    def employment_label(self) -> str:
+        return EMPLOYMENT_LABELS.get(self.employment_type, "")
 
     @property
     def is_admin(self) -> bool:
@@ -110,7 +114,7 @@ class TimeRecord(db.Model):
     clock_in = db.Column(db.DateTime, nullable=False)
     clock_out = db.Column(db.DateTime)  # 勤務中はNULL
     is_holiday_work = db.Column(db.Boolean, nullable=False, default=False)
-    # 管理者が指定する。正社員はTRUEなら日給の半分(FALSEなら短時間でも1日分 = 有給扱い)
+    # 半日出勤の区分。管理者が記録ごとに指定し、出力データに含める
     is_half_day = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     note = db.Column(db.Text)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
@@ -150,40 +154,6 @@ class RecordEdit(db.Model):
 
     target_user = db.relationship("User", foreign_keys=[target_user_id])
     editor = db.relationship("User", foreign_keys=[edited_by])
-
-
-class MonthlyPayroll(db.Model):
-    """管理者が確定した月の給与。確定時点の単価と金額を保存する"""
-
-    __tablename__ = "monthly_payrolls"
-    __table_args__ = (
-        UniqueConstraint("user_id", "year_month", name="uq_monthly_payrolls_user_month"),
-    )
-
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
-    year_month = db.Column(db.String(7), nullable=False, index=True)  # "YYYY-MM"
-    employment_type = db.Column(db.String(20), nullable=False)
-    wage = db.Column(db.Integer, nullable=False)
-    work_days = db.Column(db.Integer, nullable=False)
-    holiday_work_days = db.Column(db.Integer, nullable=False)
-    half_days = db.Column(db.Integer, nullable=False, default=0, server_default="0")  # 半日扱いの日数
-    total_minutes = db.Column(db.Integer, nullable=False)  # 休憩控除後の月合計
-    paid_minutes = db.Column(db.Integer, nullable=False)   # パートは15分単位で切り捨て後
-    holiday_allowance_type = db.Column(db.String(10), nullable=False)
-    holiday_allowance_value = db.Column(db.String(20), nullable=False)
-    base_pay = db.Column(db.Integer, nullable=False)
-    holiday_allowance = db.Column(db.Integer, nullable=False)
-    total_pay = db.Column(db.Integer, nullable=False)
-    closed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
-    closed_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
-
-    user = db.relationship("User", foreign_keys=[user_id])
-    closer = db.relationship("User", foreign_keys=[closed_by])
-
-    @staticmethod
-    def is_month_closed(year_month: str) -> bool:
-        return db.session.query(MonthlyPayroll.id).filter_by(year_month=year_month).first() is not None
 
 
 def add_missing_columns() -> list[str]:

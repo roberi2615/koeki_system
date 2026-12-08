@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}データ出力{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 m-0">データ出力</h1>
+  <a href="{{ url_for('admin_export_format') }}" class="btn btn-outline-secondary btn-sm">出力形式の設定</a>
+</div>
+
+<form method="get" class="card card-body mb-3" id="export-form">
+  <div class="row g-3">
+    <div class="col-12 col-md-6">
+      <div class="form-label mb-1">出力する内容</div>
+      {% for key, label in kinds.items() %}
+      <div class="form-check form-check-inline">
+        <input class="form-check-input" type="radio" name="kind" id="kind-{{ key }}" value="{{ key }}" {% if opts.kind == key %}checked{% endif %}>
+        <label class="form-check-label" for="kind-{{ key }}">{{ label }}</label>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="col-12 col-md-6">
+      <label class="form-label mb-1" for="target">従業員</label>
+      <select name="target" id="target" class="form-select">
+        <option value="all" {% if opts.target == 'all' %}selected{% endif %}>全員</option>
+        {% for key, label in employment_labels.items() %}
+        <option value="{{ key }}" {% if opts.target == key %}selected{% endif %}>{{ label }}のみ</option>
+        {% endfor %}
+        {% for u in employees %}
+        <option value="user:{{ u.id }}" {% if opts.target == 'user:' ~ u.id %}selected{% endif %}>{{ u.name }}{% if not u.is_active %}(退職){% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-12">
+      <div class="form-label mb-1">期間</div>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <div class="form-check">
+          <input class="form-check-input" type="radio" name="period" id="period-month" value="month" {% if opts.period == 'month' %}checked{% endif %}>
+          <label class="form-check-label" for="period-month">月単位</label>
+        </div>
+        <input type="month" name="month" value="{{ opts.month }}" class="form-control w-auto"
+               onfocus="document.getElementById('period-month').checked = true">
+        <div class="form-check ms-md-3">
+          <input class="form-check-input" type="radio" name="period" id="period-range" value="range" {% if opts.period == 'range' %}checked{% endif %}>
+          <label class="form-check-label" for="period-range">任意の期間</label>
+        </div>
+        <input type="date" name="start" value="{{ opts.start.isoformat() }}" class="form-control w-auto"
+               onfocus="document.getElementById('period-range').checked = true">
+        <span>〜</span>
+        <input type="date" name="end" value="{{ opts.last.isoformat() }}" class="form-control w-auto"
+               onfocus="document.getElementById('period-range').checked = true">
+      </div>
+    </div>
+    <div class="col-12">
+      <div class="small text-muted">
+        出力形式: {{ encodings[fmt.encoding] }}、見出し行{{ 'あり' if fmt.header_row else 'なし' }}、
+        列 {{ fmt[opts.kind] | map(attribute='header') | join(' / ') }}
+        <a href="{{ url_for('admin_export_format') }}" class="ms-1">出力形式を変更</a>
+      </div>
+    </div>
+  </div>
+  <div class="d-flex gap-2 mt-3">
+    <button class="btn btn-primary">プレビュー</button>
+    <button class="btn btn-success" formaction="{{ url_for('admin_export_csv') }}">CSVをダウンロード</button>
+  </div>
+</form>
+
+{% if header %}
+<h2 class="h5">プレビュー
+  <small class="text-muted">{{ opts.start.strftime('%Y/%m/%d') }}〜{{ opts.last.strftime('%Y/%m/%d') }}、{{ rows | length }}行</small>
+</h2>
+{% if notes.open_records %}
+<div class="alert alert-warning py-2">退勤時刻が空の記録が {{ notes.open_records }} 件あります。勤務時間に含まれないので、出力前に勤務一覧で修正してください。</div>
+{% endif %}
+{% if notes.no_code %}
+<div class="alert alert-warning py-2">社員番号が未設定の従業員がいます: {{ notes.no_code | join('、') }}</div>
+{% endif %}
+<div class="table-responsive">
+<table class="table table-sm table-bordered bg-white small text-nowrap">
+  <thead class="table-light"><tr>{% for h in header %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>
+  {% else %}
+    <tr><td colspan="{{ header | length }}" class="text-center text-muted">対象の記録がありません</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="small text-muted">勤務時間は12:00〜13:00の休憩と重なる分を除いた時間で、端数の丸めはしていません。{% if not fmt.header_row %}CSVには見出し行を出力しません(プレビューでは表示しています)。{% endif %}</p>
+{% endif %}
+{% endblock %}

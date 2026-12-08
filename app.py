@@ -1,5 +1,3 @@
-import csv
-import io
 import json
 import os
 from datetime import date, datetime, timedelta
@@ -10,8 +8,9 @@ from flask import Flask, Response, abort, flash, redirect, render_template, requ
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
 
 import calc
-from models import (FULLTIME, PARTTIME, ROLE_ADMIN, MonthlyPayroll, RecordEdit, Setting, TimeRecord,
-                    User, add_missing_columns, db)
+import export
+from models import (EMPLOYMENT_LABELS, FULLTIME, PARTTIME, ROLE_ADMIN, RecordEdit, Setting, TimeRecord, User,
+                    add_missing_columns, db)
 
 app = Flask(__name__, instance_relative_config=True)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -43,12 +42,7 @@ def admin_required(view):
 
 # ---------- テンプレート用の表示形式 ----------
 
-@app.template_filter("hm")
-def format_minutes(minutes):
-    """480 → "8:00" """
-    if minutes is None:
-        return ""
-    return f"{minutes // 60}:{minutes % 60:02d}"
+app.add_template_filter(calc.format_hm, "hm")
 
 
 @app.template_filter("wd")
@@ -66,7 +60,7 @@ def format_record_json(value):
     if d["is_holiday_work"]:
         text += "(休日出勤)"
     if d.get("is_half_day"):  # この項目を追加する前の履歴にはキーがない
-        text += "(半日扱い)"
+        text += "(半日)"
     if d["note"]:
         text += f" 備考: {d['note']}"
     return text
@@ -96,37 +90,6 @@ def month_records(user_id: int, start: date, end: date):
             .order_by(TimeRecord.work_date).all())
 
 
-def summarize(user: User, records) -> dict | None:
-    if user.employment_type is None:
-        return None
-    return calc.monthly_summary(
-        user.employment_type, user.wage or 0, records,
-        Setting.get("holiday_allowance_type"), Setting.get("holiday_allowance_value"),
-        int(Setting.get("pay_unit_minutes")),
-    )
-
-
-def closed_payroll(user: User, start: date) -> dict | None:
-    """確定済みの月なら、確定時点の金額を monthly_summary と同じ形で返す"""
-    row = MonthlyPayroll.query.filter_by(user_id=user.id, year_month=start.strftime("%Y-%m")).first()
-    if row is None:
-        return None
-    return {k: getattr(row, k) for k in PAYROLL_KEYS} | {"closed": True}
-
-
-PAYROLL_KEYS = ("work_days", "half_days", "holiday_work_days", "total_minutes", "paid_minutes",
-                "base_pay", "holiday_allowance", "total_pay")
-
-
-def month_payroll(user: User, start: date, records) -> dict | None:
-    """確定済みなら確定額、未確定なら今の単価と設定で計算した見込み額"""
-    closed = closed_payroll(user, start)
-    if closed:
-        return closed
-    summary = summarize(user, records)
-    return summary | {"closed": False} if summary else None
-
-
 def kiosk_users():
     return (User.query.filter(User.is_active.is_(True), User.pin_hash.isnot(None))
             .order_by(User.display_order, User.id).all())
@@ -140,10 +103,6 @@ def employee_users():
     """打刻する人(雇用区分がある人)。退職者も含む"""
     return (User.query.filter(User.employment_type.isnot(None))
             .order_by(User.is_active.desc(), User.display_order, User.id).all())
-
-
-def is_closed_month(d: date) -> bool:
-    return MonthlyPayroll.is_month_closed(d.strftime("%Y-%m"))
 
 
 # ---------- ログイン(L1) ----------
@@ -220,7 +179,7 @@ def my_records():
     records = month_records(current_user.id, start, end)
     rows = [(r, calc.work_minutes(r.clock_in, r.clock_out) if r.clock_out else None) for r in records]
     return render_template(
-        "my_records.html", rows=rows, summary=month_payroll(current_user, start, records), month=start,
+        "my_records.html", rows=rows, summary=calc.summarize(records), month=start,
         prev_month=(start - timedelta(days=1)).strftime("%Y-%m"), next_month=end.strftime("%Y-%m"),
     )
 
@@ -250,8 +209,7 @@ def admin_records():
     rows = [(r, calc.work_minutes(r.clock_in, r.clock_out) if r.clock_out else None) for r in records]
     return render_template(
         "admin_records.html", employees=employees, user=user, rows=rows,
-        summary=month_payroll(user, start, records) if user else None, month=start,
-        closed=is_closed_month(start),
+        summary=calc.summarize(records) if user else None, month=start,
         prev_month=(start - timedelta(days=1)).strftime("%Y-%m"), next_month=end.strftime("%Y-%m"),
     )
 
@@ -301,8 +259,6 @@ def apply_record_form(record: TimeRecord, user: User, form: dict) -> str | None:
         return "退勤時刻は出勤時刻より後にしてください"
     if not form["reason"]:
         return "修正理由を入力してください"
-    if is_closed_month(work_date):
-        return f"{work_date.year}年{work_date.month}月は給与を確定済みのため修正できません"
     duplicate = TimeRecord.query.filter(TimeRecord.user_id == record.user_id, TimeRecord.work_date == work_date,
                                         TimeRecord.id != record.id).first()
     if duplicate:
@@ -312,8 +268,7 @@ def apply_record_form(record: TimeRecord, user: User, form: dict) -> str | None:
     record.clock_in = datetime.combine(work_date, clock_in)
     record.clock_out = datetime.combine(work_date, clock_out) if clock_out else None
     record.is_holiday_work = form["is_holiday_work"]
-    # 半日扱いは日給で計算する正社員だけ(パートは時間で計算するので使わない)
-    record.is_half_day = form["is_half_day"] and user.employment_type == FULLTIME
+    record.is_half_day = form["is_half_day"]
     record.note = form["note"] or None
     return None
 
@@ -389,9 +344,7 @@ def admin_record_edit(record_id):
 def admin_record_delete(record_id):
     record = db.get_or_404(TimeRecord, record_id)
     reason = request.form.get("reason", "").strip()
-    if is_closed_month(record.work_date):
-        flash("給与を確定済みの月のため削除できません", "danger")
-    elif not reason:
+    if not reason:
         flash("削除の理由を入力してください", "danger")
     else:
         url = records_url(record)
@@ -413,110 +366,164 @@ def admin_edits():
     return render_template("admin_edits.html", edits=edits)
 
 
-# ---------- 管理者: 給与計算(A5) ----------
+# ---------- 管理者: データ出力(A5)・出力形式(A9) ----------
 
-def payroll_rows(start: date, end: date) -> list[dict]:
-    """月次給与の一覧。確定済みの月は確定時の値、未確定の月は今の単価と設定で計算する
-
-    対象: 確定済みの月はその月に確定した人。未確定の月は在籍中の従業員と、その月に記録がある退職者
-    """
-    ym = start.strftime("%Y-%m")
-    closed = MonthlyPayroll.query.filter_by(year_month=ym).all()
-    if closed:
-        rows = [{"user": p.user, "employment_type": p.employment_type, "wage": p.wage, "open_records": 0}
-                | {k: getattr(p, k) for k in PAYROLL_KEYS} for p in closed]
-        return sorted(rows, key=lambda r: (r["user"].display_order, r["user"].id))
-
-    rows = []
-    for user in employee_users():
-        records = month_records(user.id, start, end)
-        if not user.is_active and not records:
-            continue
-        rows.append({"user": user, "employment_type": user.employment_type, "wage": user.wage or 0,
-                     "open_records": sum(1 for r in records if r.clock_out is None)}
-                    | summarize(user, records))
-    return rows
+EXPORT_KINDS = {"detail": "明細(1日1人1行)", "summary": "集計(1人1行)"}
+MAX_EXPORT_DAYS = 366
 
 
-@app.route("/admin/payroll")
+def export_format() -> dict:
+    return export.load_format(Setting.get("export_format"))
+
+
+def read_export_args() -> dict:
+    """出力条件を読む。不正な値は既定値に直し、直せないものは error に入れる"""
+    a = request.args
+    opts = {
+        "kind": a.get("kind") if a.get("kind") in EXPORT_KINDS else "detail",
+        "period": "range" if a.get("period") == "range" else "month",
+        "target": a.get("target", "all"),
+        "error": None,
+    }
+    month_start, month_end = month_range(a.get("month", ""))
+    opts["month"] = month_start.strftime("%Y-%m")
+    start, last = month_start, month_end - timedelta(days=1)
+    if opts["period"] == "range":
+        try:
+            start, last = date.fromisoformat(a.get("start", "")), date.fromisoformat(a.get("end", ""))
+        except ValueError:
+            opts["error"] = "期間の開始日と終了日を入力してください"
+        else:
+            if last < start:
+                opts["error"] = "終了日は開始日以降にしてください"
+            elif (last - start).days >= MAX_EXPORT_DAYS:
+                opts["error"] = f"期間は{MAX_EXPORT_DAYS}日以内にしてください"
+    opts["start"], opts["last"] = start, last
+    return opts
+
+
+def export_targets(target: str, start: date, last: date) -> list[tuple[User, list]]:
+    """(従業員, 期間内の記録) の並び。退職者はその期間に記録がある場合だけ含める"""
+    users = employee_users()
+    if target in EMPLOYMENT_LABELS:
+        users = [u for u in users if u.employment_type == target]
+    elif target.startswith("user:"):
+        users = [u for u in users if str(u.id) == target[5:]]
+    result = []
+    for user in users:
+        records = month_records(user.id, start, last + timedelta(days=1))
+        if user.is_active or records:
+            result.append((user, records))
+    return result
+
+
+def build_export(opts: dict, fmt: dict) -> tuple[list[str], list[list[str]], dict]:
+    """(見出し, 行, 注意点) を返す"""
+    targets = export_targets(opts["target"], opts["start"], opts["last"])
+    records = [r for _, rs in targets for r in rs]
+    notes = {
+        "open_records": sum(1 for r in records if r.clock_out is None),
+        "no_code": [u.name for u, _ in targets if not u.employee_code],
+    }
+    if opts["kind"] == "summary":
+        values = [export.summary_values(u, rs, opts["start"], opts["last"]) for u, rs in targets]
+    else:
+        order = {u.id: i for i, (u, _) in enumerate(targets)}
+        records.sort(key=lambda r: (r.work_date, order[r.user_id]))
+        ids = [r.id for r in records]
+        edited = {rid for (rid,) in db.session.query(RecordEdit.record_id)
+                  .filter(RecordEdit.record_id.in_(ids)).distinct()} if ids else set()
+        values = [export.detail_values(r, edited) for r in records]
+    header, rows = export.build_table(opts["kind"], values, fmt)
+    return header, rows, notes
+
+
+@app.route("/admin/export")
 @admin_required
-def admin_payroll():
-    start, end = month_range(request.args.get("month", ""))
-    rows = payroll_rows(start, end)
-    closed = MonthlyPayroll.query.filter_by(year_month=start.strftime("%Y-%m")).first()
-    return render_template(
-        "admin_payroll.html", rows=rows, month=start, closed=closed,
-        total=sum(r["total_pay"] for r in rows), open_records=sum(r["open_records"] for r in rows),
-        allowance_type=Setting.get("holiday_allowance_type"), allowance_value=Setting.get("holiday_allowance_value"),
-        prev_month=(start - timedelta(days=1)).strftime("%Y-%m"), next_month=end.strftime("%Y-%m"),
-    )
+def admin_export():
+    opts, fmt = read_export_args(), export_format()
+    header, rows, notes = build_export(opts, fmt) if not opts["error"] else ([], [], {})
+    if opts["error"] and "kind" in request.args:
+        flash(opts["error"], "danger")
+    return render_template("admin_export.html", opts=opts, fmt=fmt, header=header, rows=rows, notes=notes,
+                           employees=employee_users(), kinds=EXPORT_KINDS, encodings=export.ENCODINGS,
+                           employment_labels=EMPLOYMENT_LABELS)
 
 
-@app.route("/admin/payroll/close", methods=["POST"])
+@app.route("/admin/export.csv")
 @admin_required
-def admin_payroll_close():
-    start, end = month_range(request.form.get("month", ""))
-    ym = start.strftime("%Y-%m")
-    url = url_for("admin_payroll", month=ym)
-    if MonthlyPayroll.is_month_closed(ym):
-        flash("この月はすでに確定済みです", "warning")
-        return redirect(url)
-    if start > date.today():
-        flash("まだ始まっていない月は確定できません", "danger")
-        return redirect(url)
-    rows = payroll_rows(start, end)
-    if any(r["open_records"] for r in rows):
-        flash("退勤時刻が空の記録があるため確定できません。先に勤務一覧で修正してください", "danger")
-        return redirect(url)
-    if not rows:
-        flash("対象の従業員がいません", "warning")
-        return redirect(url)
-
-    allowance_type = Setting.get("holiday_allowance_type")
-    allowance_value = Setting.get("holiday_allowance_value")
-    for r in rows:
-        db.session.add(MonthlyPayroll(
-            user_id=r["user"].id, year_month=ym, employment_type=r["employment_type"], wage=r["wage"],
-            holiday_allowance_type=allowance_type, holiday_allowance_value=allowance_value,
-            closed_by=current_user.id, **{k: r[k] for k in PAYROLL_KEYS},
-        ))
-    db.session.commit()
-    flash(f"{start.year}年{start.month}月の給与を確定しました", "success")
-    return redirect(url)
+def admin_export_csv():
+    opts, fmt = read_export_args(), export_format()
+    if opts["error"]:
+        flash(opts["error"], "danger")
+        return redirect(url_for("admin_export", **request.args))
+    header, rows, _ = build_export(opts, fmt)
+    filename = f"{opts['kind']}_{opts['start']:%Y%m%d}-{opts['last']:%Y%m%d}.csv"
+    charset = "utf-8" if fmt["encoding"] == "utf-8-sig" else "shift_jis"
+    data = export.to_csv(header if fmt["header_row"] else None, rows, fmt["encoding"])
+    return Response(data, headers={"Content-Type": f"text/csv; charset={charset}",
+                                   "Content-Disposition": f"attachment; filename={filename}"})
 
 
-@app.route("/admin/payroll/reopen", methods=["POST"])
+def read_format_form() -> tuple[dict, str | None]:
+    """出力形式の画面の入力を読む。列は「出力する」にチェックした列を、順番の数字の小さい順に並べる"""
+    f = request.form
+    fmt = {
+        "encoding": f.get("encoding"), "date_format": f.get("date_format"),
+        "clock_format": f.get("clock_format"), "flag_style": f.get("flag_style"),
+        "header_row": f.get("header_row") == "on",
+    }
+    for kind, columns in export.COLUMNS.items():
+        chosen = []
+        for i, key in enumerate(columns):
+            if f.get(f"{kind}-{key}-on") != "on":
+                continue
+            try:
+                order = int(f.get(f"{kind}-{key}-order") or 9999)  # 空欄は最後に並べる
+            except ValueError:
+                return {}, "順番は数字で入力してください"
+            chosen.append((order, i, {"key": key, "header": f.get(f"{kind}-{key}-header", "").strip(),
+                                      "unit": f.get(f"{kind}-{key}-unit")}))
+        if not chosen:
+            return {}, f"{EXPORT_KINDS[kind]}の列を1つ以上選んでください"
+        fmt[kind] = [c for _, _, c in sorted(chosen, key=lambda x: (x[0], x[1]))]
+    return export.load_format(export.dump_format(fmt)), None
+
+
+@app.route("/admin/export/format", methods=["GET", "POST"])
 @admin_required
-def admin_payroll_reopen():
-    start, _ = month_range(request.form.get("month", ""))
-    ym = start.strftime("%Y-%m")
-    deleted = MonthlyPayroll.query.filter_by(year_month=ym).delete()
-    db.session.commit()
-    if deleted:
-        flash(f"{start.year}年{start.month}月の確定を解除しました。記録を修正できます", "success")
-    return redirect(url_for("admin_payroll", month=ym))
-
-
-@app.route("/admin/payroll.csv")
-@admin_required
-def admin_payroll_csv():
-    start, end = month_range(request.args.get("month", ""))
-    status = "確定" if is_closed_month(start) else "未確定"
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(["年月", "状態", "名前", "雇用区分", "単価(円)", "出勤日数", "うち半日扱い", "休日出勤日数",
-                     "勤務時間", "支給対象時間", "基本給(円)", "休日出勤手当(円)", "合計(円)"])
-    for r in payroll_rows(start, end):
-        writer.writerow([
-            start.strftime("%Y-%m"), status, r["user"].name,
-            "正社員" if r["employment_type"] == FULLTIME else "パート", r["wage"],
-            r["work_days"], r["half_days"], r["holiday_work_days"], format_minutes(r["total_minutes"]),
-            format_minutes(r["paid_minutes"]), r["base_pay"], r["holiday_allowance"], r["total_pay"],
-        ])
-    # Excelで文字化けしないように BOM付きUTF-8 にする
-    filename = f"payroll_{start.strftime('%Y-%m')}.csv"
-    return Response("﻿" + out.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f"attachment; filename={filename}"})
+def admin_export_format():
+    if request.method == "POST":
+        if request.form.get("reset"):
+            Setting.set("export_format", "")
+            db.session.commit()
+            flash("出力形式を初期設定に戻しました", "success")
+            return redirect(url_for("admin_export_format"))
+        fmt, error = read_format_form()
+        if error:
+            flash(error, "danger")
+        else:
+            Setting.set("export_format", export.dump_format(fmt))
+            db.session.commit()
+            flash("出力形式を保存しました。プレビューで確認してください", "success")
+            return redirect(url_for("admin_export"))
+    fmt = export_format()
+    # 画面の表: 出力する列を設定の順に並べ、残りの列はその後ろに並べる
+    tables = {}
+    for kind, columns in export.COLUMNS.items():
+        chosen = {c["key"]: (n, c) for n, c in enumerate(fmt[kind], start=1)}
+        rows = []
+        for key, (label, col_type) in columns.items():
+            n, c = chosen.get(key, (None, None))
+            rows.append({"key": key, "label": label, "type": col_type, "on": c is not None,
+                         "order": n or "", "header": c["header"] if c else label,
+                         "unit": c.get("unit", "hm") if c else "hm"})
+        rows.sort(key=lambda r: (not r["on"], r["order"] or 0))
+        tables[kind] = rows
+    return render_template("admin_export_format.html", fmt=fmt, tables=tables, kinds=EXPORT_KINDS,
+                           encodings=export.ENCODINGS, date_formats=export.DATE_FORMATS,
+                           clock_formats=export.CLOCK_FORMATS, units=export.DURATION_UNITS,
+                           flag_styles=export.FLAG_STYLES)
 
 
 # ---------- 初期データ ----------
@@ -531,9 +538,9 @@ def init_db(demo):
     accounts = [dict(login_id="admin", name="管理者", role=ROLE_ADMIN, password="admin")]
     if demo:
         accounts += [
-            dict(login_id="yamada", name="山田", employment_type=FULLTIME, wage=10000,
+            dict(login_id="yamada", name="山田", employee_code="0001", employment_type=FULLTIME,
                  password="yamada", pin="1111", display_order=1),
-            dict(login_id="suzuki", name="鈴木", employment_type=PARTTIME, wage=1100,
+            dict(login_id="suzuki", name="鈴木", employee_code="0002", employment_type=PARTTIME,
                  password="suzuki", pin="2222", display_order=2),
         ]
     for a in accounts:
