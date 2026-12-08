@@ -24,13 +24,11 @@
         <input type="checkbox" name="is_holiday_work" id="holiday" class="form-check-input" {% if form.is_holiday_work %}checked{% endif %}>
         <label for="holiday" class="form-check-label">休日出勤</label>
       </div>
-      {% if user.employment_type == 'fulltime' %}
       <div class="form-check mb-3">
         <input type="checkbox" name="is_half_day" id="half" class="form-check-input" {% if form.is_half_day %}checked{% endif %}>
-        <label for="half" class="form-check-label">半日扱い(日給の半分を支給)</label>
-        <div class="form-text">チェックしない場合は、短時間の勤務でも1日分(有給扱い)を支給します。</div>
+        <label for="half" class="form-check-label">半日出勤</label>
+        <div class="form-text">出力データの「半日」列に 1 が入ります。</div>
       </div>
-      {% endif %}
       <label class="form-label">備考
         <input name="note" value="{{ form.note }}" class="form-control">
       </label>

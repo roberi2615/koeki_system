@@ -17,18 +17,15 @@
 
 <div class="d-flex justify-content-between align-items-center mb-2">
   <h1 class="h4 m-0">{{ user.name }}さん {{ month.year }}年{{ month.month }}月</h1>
-  {% if not closed %}
   <a href="{{ url_for('admin_record_new', user_id=user.id) }}" class="btn btn-primary btn-sm">記録を追加</a>
-  {% endif %}
 </div>
-{% if closed %}<div class="alert alert-secondary py-2">この月は給与を確定済みのため、修正できません。</div>{% endif %}
 
 {% if summary %}
 <div class="row g-2 mb-3 text-center">
-  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">出勤日数</small><span class="fs-5">{{ summary.work_days }}日</span>{% if summary.half_days %}<small class="d-block text-muted">うち半日扱い{{ summary.half_days }}日</small>{% endif %}</div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">出勤日数</small><span class="fs-5">{{ summary.work_days }}日</span>{% if summary.half_days %}<small class="d-block text-muted">うち半日{{ summary.half_days }}日</small>{% endif %}</div></div>
   <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">勤務時間</small><span class="fs-5">{{ summary.total_minutes | hm }}</span></div></div>
   <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">休日出勤</small><span class="fs-5">{{ summary.holiday_work_days }}日</span></div></div>
-  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">給与({{ '確定' if summary.closed else '未確定' }})</small><span class="fs-5">{{ "{:,}".format(summary.total_pay) }}円</span></div></div>
+  <div class="col-6 col-md-3"><div class="card card-body py-2"><small class="text-muted">退勤の打刻忘れ</small><span class="fs-5 {% if summary.open_records %}text-danger{% endif %}">{{ summary.open_records }}件</span></div></div>
 </div>
 {% endif %}
 
@@ -43,9 +40,9 @@
       <td>{{ r.clock_out.strftime('%H:%M') if r.clock_out else '—' }}</td>
       <td>{{ minutes | hm }}</td>
       <td>{% if r.is_holiday_work %}<span class="badge text-bg-warning">休日出勤</span>{% endif %}
-          {% if r.is_half_day %}<span class="badge text-bg-info">半日扱い</span>{% endif %}</td>
+          {% if r.is_half_day %}<span class="badge text-bg-info">半日</span>{% endif %}</td>
       <td class="small">{{ r.note or '' }}</td>
-      <td>{% if not closed %}<a href="{{ url_for('admin_record_edit', record_id=r.id) }}" class="btn btn-outline-primary btn-sm">修正</a>{% endif %}</td>
+      <td><a href="{{ url_for('admin_record_edit', record_id=r.id) }}" class="btn btn-outline-primary btn-sm">修正</a></td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="text-center text-muted">記録がありません</td></tr>
