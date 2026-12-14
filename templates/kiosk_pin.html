@@ -12,6 +12,9 @@
       {% endif %}
     </p>
     {% if record is none or record.clock_out is none %}
+    {% if demo_mode and demo_pin(user) %}
+    <p class="alert alert-warning py-2">体験用の暗証番号: <strong class="fs-5">{{ demo_pin(user) }}</strong></p>
+    {% endif %}
     <form method="post">
       <input name="pin" type="password" inputmode="numeric" pattern="\d{4}" maxlength="4" required autofocus
              class="form-control form-control-lg text-center fs-1 mb-4" placeholder="暗証番号(4桁)" autocomplete="off">

@@ -8,9 +8,10 @@ from flask import Flask, Response, abort, flash, redirect, render_template, requ
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
 
 import calc
+import demo
 import export
-from models import (EMPLOYMENT_LABELS, FULLTIME, PARTTIME, ROLE_ADMIN, ROLE_EMPLOYEE, RecordEdit, Setting,
-                    TimeRecord, User, add_missing_columns, db)
+from models import (EMPLOYMENT_LABELS, FULLTIME, PARTTIME, ROLE_ADMIN, ROLE_EMPLOYEE, Feedback, RecordEdit,
+                    Setting, TimeRecord, User, add_missing_columns, db)
 
 app = Flask(__name__, instance_relative_config=True)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -19,6 +20,8 @@ os.makedirs(app.instance_path, exist_ok=True)
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
     "DATABASE_URL", "sqlite:///" + os.path.join(app.instance_path, "koeki.db"))
 db.init_app(app)
+# 実証実験(他チームに触ってもらう)用のモード。run_demo.py が DEMO_MODE=1 にして起動する
+app.config["DEMO_MODE"] = os.environ.get("DEMO_MODE") == "1"
 
 login_manager = LoginManager(app)
 login_manager.login_view = "login"
@@ -45,6 +48,11 @@ def admin_required(view):
 # ---------- テンプレート用の表示形式 ----------
 
 app.add_template_filter(calc.format_hm, "hm")
+
+
+@app.context_processor
+def inject_demo():
+    return {"demo_mode": app.config["DEMO_MODE"], "demo_pin": demo.demo_pin}
 
 
 @app.template_filter("wd")
@@ -574,6 +582,9 @@ def apply_user_form(user: User, form: dict) -> str | None:
     """フォームの値を検証して user に反映する。問題があればエラーメッセージを返す。user.id が None なら新規"""
     is_new = user.id is None
     is_self = not is_new and user.id == current_user.id
+    if app.config["DEMO_MODE"] and not is_new and user.role == ROLE_ADMIN:
+        # 他のチームがログインできなくならないように、体験用の管理者アカウントは変えられなくする
+        return "実証実験中のため、管理者アカウントは変更できません(従業員のアカウントは変更できます)"
     employment_type = form["employment_type"] or None
     if not form["name"]:
         return "名前を入力してください"
@@ -674,6 +685,110 @@ def admin_user_edit(user_id):
     return render_template("admin_user_form.html", form=form, user=user, role_labels=ROLE_LABELS,
                            employment_labels=EMPLOYMENT_LABELS, min_length=PASSWORD_MIN_LENGTH,
                            now=datetime.now())
+
+
+# ---------- 実証実験(デモモードのときだけ使える) ----------
+
+FEEDBACK_TRIED = ("従業員", "管理者", "両方")
+# 立場ごとの質問。tried: この立場の欄に答える人(試した立場)
+FEEDBACK_SECTIONS = {
+    "employee": {
+        "title": "従業員の立場で(打刻・自分の記録)",
+        "tried": ("従業員", "両方"),
+        "scores": {"emp_punch": "打刻のしやすさ", "emp_records": "自分の勤務記録の見やすさ"},
+        "texts": {"emp_good": "良かった点", "emp_improve": "わかりにくかった点・改善してほしい点"},
+    },
+    "admin": {
+        "title": "管理者の立場で(打刻の修正・データ出力)",
+        "tried": ("管理者", "両方"),
+        "scores": {"adm_edit": "打刻の修正のしやすさ", "adm_export": "データ出力のわかりやすさ"},
+        "texts": {"adm_good": "良かった点", "adm_improve": "わかりにくかった点・改善してほしい点"},
+    },
+}
+FEEDBACK_OVERALL = {"score_ease": "全体の使いやすさ"}
+# 結果画面・CSVの列の順(見出し, 列名)
+FEEDBACK_SCORE_LABELS = {"score_ease": "全体", "emp_punch": "従業員: 打刻", "emp_records": "従業員: 自分の記録",
+                         "adm_edit": "管理者: 修正", "adm_export": "管理者: データ出力"}
+FEEDBACK_TEXT_LABELS = {"emp_good": "従業員: 良かった点", "emp_improve": "従業員: 改善点",
+                        "adm_good": "管理者: 良かった点", "adm_improve": "管理者: 改善点", "other": "その他"}
+
+
+def demo_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not app.config["DEMO_MODE"]:
+            abort(404)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+@app.route("/demo")
+@demo_required
+def demo_guide():
+    """体験の手順とアカウント(ログイン不要)"""
+    teams = []
+    n = 1
+    while User.query.filter_by(login_id=demo.team_accounts(n)["admin_login"]).first():
+        teams.append(demo.team_accounts(n))
+        n += 1
+    return render_template("demo_guide.html", teams=teams)
+
+
+@app.route("/feedback", methods=["GET", "POST"])
+@demo_required
+def feedback():
+    form = {k: "" for k in ("team", "tried", *FEEDBACK_SCORE_LABELS, *FEEDBACK_TEXT_LABELS)}
+    if request.method == "POST":
+        form = {k: request.form.get(k, "").strip() for k in form}
+        values = {"team": form["team"][:50], "tried": form["tried"], "other": form["other"] or None}
+        # 答える欄: 全体 + 試した立場の欄。試していない立場の欄は入力があっても保存しない
+        required = dict(FEEDBACK_OVERALL)
+        for section in FEEDBACK_SECTIONS.values():
+            if form["tried"] in section["tried"]:
+                required.update(section["scores"])
+                values.update({k: form[k] or None for k in section["texts"]})
+        values.update({k: int(form[k]) if form[k] in ("1", "2", "3", "4", "5") else None for k in required})
+        missing = [label for k, label in required.items() if values[k] is None]
+        if not form["team"]:
+            flash("チーム名を入力してください", "danger")
+        elif form["tried"] not in FEEDBACK_TRIED:
+            flash("試した立場を選んでください", "danger")
+        elif missing:
+            flash("評価(1〜5)を選んでください: " + "、".join(missing), "danger")
+        else:
+            db.session.add(Feedback(**values))
+            db.session.commit()
+            flash("回答を送信しました。ご協力ありがとうございました", "success")
+            return redirect(url_for("feedback"))
+    return render_template("feedback.html", form=form, tried=FEEDBACK_TRIED, sections=FEEDBACK_SECTIONS,
+                           overall=FEEDBACK_OVERALL)
+
+
+@app.route("/admin/feedback")
+@admin_required
+@demo_required
+def admin_feedback():
+    items = Feedback.query.order_by(Feedback.created_at.desc()).all()
+    averages = {}
+    for k in FEEDBACK_SCORE_LABELS:
+        answered = [getattr(f, k) for f in items if getattr(f, k) is not None]  # 答えた人だけで平均する
+        averages[k] = (sum(answered) / len(answered), len(answered)) if answered else (None, 0)
+    return render_template("admin_feedback.html", items=items, averages=averages, sections=FEEDBACK_SECTIONS,
+                           score_labels=FEEDBACK_SCORE_LABELS)
+
+
+@app.route("/admin/feedback.csv")
+@admin_required
+@demo_required
+def admin_feedback_csv():
+    items = Feedback.query.order_by(Feedback.created_at).all()
+    header = ["回答日時", "チーム", "試した立場", *FEEDBACK_SCORE_LABELS.values(), *FEEDBACK_TEXT_LABELS.values()]
+    rows = [[f.created_at.strftime("%Y/%m/%d %H:%M"), f.team, f.tried,
+             *("" if getattr(f, k) is None else getattr(f, k) for k in FEEDBACK_SCORE_LABELS),
+             *(getattr(f, k) or "" for k in FEEDBACK_TEXT_LABELS)] for f in items]
+    return Response(export.to_csv(header, rows, "utf-8-sig"),
+                    headers={"Content-Type": "text/csv; charset=utf-8",
+                             "Content-Disposition": "attachment; filename=feedback.csv"})
 
 
 # ---------- 初期データ ----------

@@ -156,6 +156,39 @@ class RecordEdit(db.Model):
     editor = db.relationship("User", foreign_keys=[edited_by])
 
 
+FEEDBACK_SCORE_COLUMNS = ("score_ease", "emp_punch", "emp_records", "adm_edit", "adm_export")
+
+
+class Feedback(db.Model):
+    """実証実験(デモモード)のアンケート回答。ログイン不要で送れる
+
+    従業員の立場(emp_)と管理者の立場(adm_)の意見を分けて持つ。試していない立場の欄はNULL
+    """
+    __tablename__ = "feedback"
+    __table_args__ = (
+        CheckConstraint(" AND ".join(f"({c} IS NULL OR {c} BETWEEN 1 AND 5)" for c in FEEDBACK_SCORE_COLUMNS),
+                        name="ck_feedback_scores"),
+        CheckConstraint("tried IN ('従業員', '管理者', '両方')", name="ck_feedback_tried"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    team = db.Column(db.String(50), nullable=False)
+    tried = db.Column(db.String(20), nullable=False)  # 試した立場: 従業員 / 管理者 / 両方
+    score_ease = db.Column(db.Integer, nullable=False)  # 全体の使いやすさ
+    # 従業員の立場
+    emp_punch = db.Column(db.Integer)    # 打刻のしやすさ
+    emp_records = db.Column(db.Integer)  # 自分の勤務記録の見やすさ
+    emp_good = db.Column(db.Text)
+    emp_improve = db.Column(db.Text)
+    # 管理者の立場
+    adm_edit = db.Column(db.Integer)     # 打刻の修正のしやすさ
+    adm_export = db.Column(db.Integer)   # データ出力のわかりやすさ
+    adm_good = db.Column(db.Text)
+    adm_improve = db.Column(db.Text)
+    other = db.Column(db.Text)  # その他の意見
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+
 def add_missing_columns() -> list[str]:
     """既存のDBに、後から追加した列を足す(SQLiteの簡易マイグレーション)。追加した列名を返す"""
     inspector = db.inspect(db.engine)

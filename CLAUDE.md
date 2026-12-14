@@ -98,8 +98,24 @@ def format_hm(minutes: int) -> str:
 - 給与計算(単価、手当、月の確定)は方針変更により削除した
 - 出力形式は settings の export_format(JSON)に保存。出せる列と初期値(DEFAULT_FORMAT)は `export.py`
 - 初期値: Shift_JIS、見出し行あり、日付 2026/10/01、時刻 09:00、勤務・休憩時間は 8:00 形式、印は 1/0。明細の列は 社員番号、氏名、日付、出勤時刻、退勤時刻、休憩時間、勤務時間、半日、休日出勤
-- 自動テスト: `python -m unittest discover -s tests`(計算、出力、アカウント管理)
+- 自動テスト: `python -m unittest discover -s tests`(計算、出力、アカウント管理、実証実験)
 - 起動: `.venv\Scripts\python.exe app.py`(仮想環境 .venv に requirements.txt を入れてある)
+
+## 実証実験(授業で他チームに触ってもらう、2026-12-15 追加)
+- 自分のPCでサーバーを動かし、同じWi-Fi(だめならスマホのテザリング)から他チームがブラウザでアクセスする
+- 起動: `python run_demo.py --reset --teams 6`。DEMO_MODE=1 で、DBは `instance/demo.db`(Gitに入れない)。本番DBは使わない
+- デモデータは `demo.py`(架空の従業員5人の先月からの記録、チームごとの teamN / staffN アカウント、暗証番号 9000+N)
+- デモモードだけの画面: 体験の手順(/demo)、アンケート(/feedback)、アンケート結果(/admin/feedback)。管理者アカウントは編集不可
+- アンケートは従業員の立場(emp_)と管理者の立場(adm_)で意見を分ける。質問の定義は app.py の FEEDBACK_SECTIONS
+- 作業フォルダは `C:\Users\佐藤瑛太\koeki_system_demo`(実証実験の変更を入れたクローン)。`koeki_sys` は給与計算があった古い版、`koeki_sys_github` は main のクローン(打刻画面のログインボタンだけ未コミットで入れてある)
+- 運用上の注意点(サーバーとデータはPCごと、`--reset` は当日朝1回、使わないときは止める、コード変更後は再起動など)は `docs/実証実験の手順.md` の「注意点(まとめ)」
+
+## 本番運用の前に直すこと(未対応)
+- `instance/koeki.db` と `koeki_backup.db` がGitに入っている(今はデモデータのみ)。実データを入れる前に `.gitignore` に `instance/` を足し、`git rm --cached` で外す。4桁の暗証番号はハッシュからすぐ割り出せる
+- `init-db` が作る管理者が `admin / admin`、SECRET_KEY の既定値が `dev-secret-change-me`、`app.py` 直接起動は `debug=True`
+- Flask の開発用サーバーで動かしている。工場で常時動かすなら waitress などを検討する
+- Bootstrap をCDNから読み込んでいる。工場のWi-Fiがインターネットにつながらない場合は static/ に置く
+- 主催者の手順・トラブル対応は `docs/実証実験の手順.md`
 
 ## 次にやること
 JDLの取込フォーマットを確認(サンプルファイル入手)→ 出力形式の設定で合わせる(画面で足りなければ `export.py` に列や表記を追加)→ Excel出力 → 定休日の設定(A8) → テスト → 資料作成

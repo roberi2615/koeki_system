@@ -14,6 +14,9 @@
       <button class="btn btn-primary mt-2">ログイン</button>
     </form>
     <p class="text-center mt-3"><a href="{{ url_for('kiosk') }}">打刻画面へ</a></p>
+    {% if demo_mode %}
+    <p class="text-center"><a href="{{ url_for('demo_guide') }}" class="btn btn-outline-secondary btn-sm">体験用のアカウントと手順を見る</a></p>
+    {% endif %}
   </div>
 </div>
 {% endblock %}
