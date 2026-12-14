@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}アンケート結果{% endblock %}
+
+{% macro answers(f, s) %}
+<dl class="row small mb-0">
+  {% for key, label in s.scores.items() %}
+  <dt class="col-7 fw-normal text-muted">{{ label }}</dt><dd class="col-5 mb-1">{{ f[key] }} / 5</dd>
+  {% endfor %}
+  {% for key, label in s.texts.items() %}{% if f[key] %}
+  <dt class="col-12 fw-normal text-muted">{{ label }}</dt><dd class="col-12 mb-1" style="white-space: pre-wrap">{{ f[key] }}</dd>
+  {% endif %}{% endfor %}
+</dl>
+{% endmacro %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 m-0">アンケート結果({{ items|length }}件)</h1>
+  <a href="{{ url_for('admin_feedback_csv') }}" class="btn btn-outline-primary btn-sm">CSVでダウンロード</a>
+</div>
+
+<h2 class="h6 text-muted">評価の平均(その立場で答えた人だけで計算)</h2>
+<div class="row g-2 mb-4">
+  {% for key, label in score_labels.items() %}
+  {% set avg, count = averages[key] %}
+  <div class="col-6 col-md">
+    <div class="card card-body py-2">
+      <div class="small text-muted">{{ label }}</div>
+      <div class="fs-4">{{ '%.1f' % avg if avg is not none else '—' }}<span class="fs-6 text-muted"> / 5</span></div>
+      <div class="small text-muted">{{ count }}件</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+{% for f in items %}
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap gap-3">
+    <strong>{{ f.team }}</strong>
+    <span>試した立場: {{ f.tried }}</span>
+    <span>全体: {{ f.score_ease }} / 5</span>
+    <span class="text-muted ms-auto small">{{ f.created_at.strftime('%m/%d %H:%M') }}</span>
+  </div>
+  <div class="card-body">
+    <div class="row g-3">
+      {% for name, s in sections.items() %}
+      <div class="col-12 col-md-6">
+        <h3 class="h6">{{ s.title }}</h3>
+        {% if f.tried in s.tried %}{{ answers(f, s) }}{% else %}<p class="small text-muted mb-0">(この立場では試していない)</p>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% if f.other %}<p class="small mt-3 mb-0"><span class="text-muted">その他: </span><span style="white-space: pre-wrap">{{ f.other }}</span></p>{% endif %}
+  </div>
+</div>
+{% else %}
+<p class="text-center text-muted">まだ回答はありません</p>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}体験の手順{% endblock %}
+{% block content %}
+<h1 class="h4 mb-2">デジタルタイムカード 体験の手順</h1>
+<p class="text-muted">紙のタイムカードをデジタル化し、勤務データを給与計算ソフトに取り込める形で出力するシステムです。
+所要時間は15分ほどです。終わったら最後のアンケートに答えてください。</p>
+
+<h2 class="h5 mt-4">あなたのチームのアカウント</h2>
+<p class="small text-muted mb-2">自分のチーム番号の行を使ってください。パスワードはログインIDと同じです。</p>
+<div class="table-responsive">
+<table class="table table-sm bg-white align-middle">
+  <thead><tr><th>チーム</th><th>打刻画面の名前</th><th>暗証番号</th><th>従業員としてログイン</th><th>管理者としてログイン</th></tr></thead>
+  <tbody>
+  {% for t in teams %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td>{{ t.staff_name }}</td>
+      <td><code>{{ t.pin }}</code></td>
+      <td><code>{{ t.staff_login }}</code> / <code>{{ t.staff_login }}</code></td>
+      <td><code>{{ t.admin_login }}</code> / <code>{{ t.admin_login }}</code></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="text-muted text-center">体験用アカウントがありません(主催者に連絡してください)</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2 class="h5 mt-4">① 従業員として打刻する(お店のタブレットのつもりで)</h2>
+<ol>
+  <li><a href="{{ url_for('kiosk') }}">打刻画面</a>を開き、自分のチームの名前(例: チーム1)をタップする</li>
+  <li>暗証番号を入れて「出勤」を押す。「〇〇さん 10:32 出勤しました」と出ることを確かめる</li>
+  <li>しばらくしてから(1分以上あけて)もう一度名前をタップし、「退勤」を押す</li>
+  <li><a href="{{ url_for('login') }}">ログイン画面</a>で <code>staff番号</code> でログインし、「自分の記録」に今日の勤務が出ていることを確かめる</li>
+</ol>
+<p class="small text-muted">出勤・退勤は1人1日1回ずつです。ほかのチームの名前では打刻しないでください。</p>
+
+<h2 class="h5 mt-4">② 管理者として使う(経営者のつもりで)</h2>
+<p class="small text-muted">いったんログアウトしてから <code>team番号</code> でログインしてください。山田さん〜伊藤さんの先月からの記録が入っています。</p>
+<ol>
+  <li><strong>今日</strong>: 今日の出勤状況と、退勤の「打刻忘れ」(鈴木さん)を確かめる</li>
+  <li><strong>打刻の修正</strong>: 打刻忘れの「修正」から退勤時刻を入れて保存する(修正理由は必須)。「修正履歴」に残ることを確かめる</li>
+  <li><strong>勤務一覧</strong>: 従業員と月を切り替えて、日別の勤務時間と月の合計を見る</li>
+  <li><strong>データ出力</strong>: 先月・全員の「明細」をプレビューし、CSVをダウンロードしてExcelなどで開く。「集計」にも切り替えてみる</li>
+  <li><strong>出力形式</strong>: データ出力の「出力形式の設定」で、列の順番や時刻の表記(9:05 / 0905 など)を変えてプレビューを見る</li>
+</ol>
+<p class="small text-muted">出力形式の設定は全チーム共通です。試したら最後に「初期設定に戻す」を押してください。
+管理者アカウント(team番号)は変更できないようにしてあります。</p>
+
+<h2 class="h5 mt-4">③ アンケート</h2>
+<p><a href="{{ url_for('feedback') }}" class="btn btn-primary">アンケートに答える(1〜2分)</a></p>
+{% endblock %}
