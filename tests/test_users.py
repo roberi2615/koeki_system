@@ -183,6 +183,12 @@ class UserAdminTest(unittest.TestCase):
         self.assertNotIn("1111", html)  # 暗証番号は画面に出さない
         self.assertEqual(self.client.get("/admin/users/999/edit").status_code, 404)
 
+    def test_kiosk_links_to_login(self):
+        self.client.post("/logout")
+        html = self.client.get("/kiosk").get_data(True)
+        self.assertIn('href="/login"', html)
+        self.assertIn("山田", html)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,4 +11,7 @@
   <p class="text-center text-muted">打刻できる従業員がいません。管理者が暗証番号を設定してください。</p>
   {% endfor %}
 </div>
+<p class="text-center mt-5">
+  <a href="{{ url_for('login') }}" class="btn btn-outline-secondary">ログイン画面へ(管理者・自分の記録)</a>
+</p>
 {% endblock %}
