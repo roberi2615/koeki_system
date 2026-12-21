@@ -60,7 +60,9 @@
   <div class="d-flex gap-2 mt-3">
     <button class="btn btn-primary">プレビュー</button>
     <button class="btn btn-success" formaction="{{ url_for('admin_export_csv') }}">CSVをダウンロード</button>
+    <button class="btn btn-outline-success" formaction="{{ url_for('admin_export_xlsx') }}">Excelをダウンロード</button>
   </div>
+  <div class="form-text">Excelには、選んだ期間・従業員の明細と集計を別のシートにして出力します(見出し行は常に出します)。給与ソフトへの取込にはCSVを使います。</div>
 </form>
 
 {% if header %}

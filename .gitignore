@@ -2,6 +2,6 @@
 __pycache__/
 *.pyc
 .venv/
-# 実証実験用のDB(run_demo.py が作る。他チームの入力が入るのでGitに入れない)
-instance/demo.db
 venv/
+# DB・秘密鍵・バックアップ(勤怠の実データと暗証番号のハッシュが入るのでGitに入れない)
+instance/

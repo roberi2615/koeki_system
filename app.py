@@ -1,5 +1,7 @@
 import json
 import os
+import secrets
+import sqlite3
 from datetime import date, datetime, timedelta
 from functools import wraps
 
@@ -14,8 +16,22 @@ from models import (EMPLOYMENT_LABELS, FULLTIME, PARTTIME, ROLE_ADMIN, ROLE_EMPL
                     Setting, TimeRecord, User, add_missing_columns, db)
 
 app = Flask(__name__, instance_relative_config=True)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 os.makedirs(app.instance_path, exist_ok=True)
+
+
+def load_secret_key() -> str:
+    """セッションの署名に使う鍵。環境変数 SECRET_KEY がなければ instance/secret_key に作って使い続ける"""
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    path = os.path.join(app.instance_path, "secret_key")
+    if not os.path.exists(path):
+        with open(path, "w", encoding="ascii") as f:
+            f.write(secrets.token_hex(32))
+    with open(path, encoding="ascii") as f:
+        return f.read().strip()
+
+
+app.config["SECRET_KEY"] = load_secret_key()
 # テストでは環境変数 DATABASE_URL で別のDBを指定する
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
     "DATABASE_URL", "sqlite:///" + os.path.join(app.instance_path, "koeki.db"))
@@ -78,9 +94,13 @@ def format_record_json(value):
 
 # ---------- 共通の処理 ----------
 
+def closed_weekdays() -> set[int]:
+    """定休日の曜日(月曜=0 ... 日曜=6)"""
+    return {int(v) for v in Setting.get("closed_weekdays").split(",") if v.strip().isdigit()}
+
+
 def is_closed_day(d: date) -> bool:
-    closed = Setting.get("closed_weekdays").split(",")
-    return str(d.weekday()) in closed
+    return d.weekday() in closed_weekdays()
 
 
 def month_range(month: str):
@@ -105,8 +125,8 @@ def kiosk_users():
             .order_by(User.display_order, User.id).all())
 
 
-def today_record(user: User):
-    return TimeRecord.query.filter_by(user_id=user.id, work_date=date.today()).first()
+def today_record(user: User, day: date | None = None):
+    return TimeRecord.query.filter_by(user_id=user.id, work_date=day or date.today()).first()
 
 
 def employee_users():
@@ -148,36 +168,63 @@ def kiosk():
     return render_template("kiosk.html", users=kiosk_users())
 
 
+# 出勤してからこの分数のうちは退勤にしない(続けて2回打刻して、すぐ退勤になるのを防ぐ)
+MIN_MINUTES_BEFORE_CLOCK_OUT = 5
+
+
+def next_action(record: TimeRecord | None) -> str | None:
+    """今日の記録から次の打刻を決める。"in"(未出勤)/ "out"(勤務中)/ None(退勤済み)"""
+    if record is None:
+        return "in"
+    return "out" if record.clock_out is None else None
+
+
+def auto_punch(user: User, now: datetime) -> tuple[TimeRecord | None, str | None, str | None]:
+    """本人確認が済んだ人の打刻。出勤か退勤かは今日の記録から自動で決める
+    (暗証番号でも、今後追加する指紋認証でも、本人を特定したらこれを呼ぶ)。
+
+    (記録, "出勤" か "退勤", エラーメッセージ) を返す。commit は呼び出し側で行う
+    """
+    record = today_record(user, now.date())
+    action = next_action(record)
+    if action == "in":
+        record = TimeRecord(user=user, work_date=now.date(), clock_in=now, is_holiday_work=is_closed_day(now.date()))
+        db.session.add(record)
+        return record, "出勤", None
+    if action == "out":
+        if now < record.clock_in + timedelta(minutes=MIN_MINUTES_BEFORE_CLOCK_OUT):
+            return record, None, (f"{record.clock_in:%H:%M} に出勤済みです。出勤から{MIN_MINUTES_BEFORE_CLOCK_OUT}分たつまでは"
+                                  "退勤できません(続けて2回打刻したときに退勤にならないようにしています)")
+        record.clock_out = now
+        return record, "退勤", None
+    return record, None, f"今日は退勤済みです({record.clock_in:%H:%M}〜{record.clock_out:%H:%M})"
+
+
 @app.route("/kiosk/<int:user_id>", methods=["GET", "POST"])
 def kiosk_punch(user_id):
     user = db.session.get(User, user_id)
     if user is None or not user.is_active or user.pin_hash is None:
         abort(404)
-    record = today_record(user)
 
     if request.method == "POST":
         now = datetime.now().replace(microsecond=0)
-        action = request.form.get("action")
         if user.is_pin_locked(now):
             flash("暗証番号を続けて間違えたため、しばらく打刻できません", "danger")
         elif not user.check_pin(request.form.get("pin", ""), now):
             db.session.commit()  # 失敗回数を保存する
             flash("暗証番号が違います", "danger")
-        elif action == "in" and record is None:
-            db.session.add(TimeRecord(user=user, work_date=now.date(), clock_in=now,
-                                      is_holiday_work=is_closed_day(now.date())))
-            db.session.commit()
-            return render_template("kiosk_done.html", user=user, time=now, label="出勤")
-        elif action == "out" and record and record.clock_out is None and now > record.clock_in:
-            record.clock_out = now
-            db.session.commit()
-            return render_template("kiosk_done.html", user=user, time=now, label="退勤")
         else:
-            db.session.commit()
-            flash("この操作はできません(すでに打刻済みです)", "warning")
+            record, label, error = auto_punch(user, now)
+            db.session.commit()  # 打刻と、暗証番号の失敗回数のリセットを保存する
+            if error:
+                flash(error, "warning")
+            else:
+                worked = calc.work_minutes(record.clock_in, record.clock_out) if label == "退勤" else None
+                return render_template("kiosk_done.html", user=user, time=now, label=label, worked=worked)
         return redirect(url_for("kiosk_punch", user_id=user.id))
 
-    return render_template("kiosk_pin.html", user=user, record=record)
+    record = today_record(user)
+    return render_template("kiosk_pin.html", user=user, record=record, action=next_action(record))
 
 
 # ---------- 従業員(E1) ----------
@@ -379,6 +426,7 @@ def admin_edits():
 # ---------- 管理者: データ出力(A5)・出力形式(A9) ----------
 
 EXPORT_KINDS = {"detail": "明細(1日1人1行)", "summary": "集計(1人1行)"}
+EXPORT_SHEET_NAMES = {"detail": "明細", "summary": "集計"}
 MAX_EXPORT_DAYS = 366
 
 
@@ -427,8 +475,8 @@ def export_targets(target: str, start: date, last: date) -> list[tuple[User, lis
     return result
 
 
-def build_export(opts: dict, fmt: dict) -> tuple[list[str], list[list[str]], dict]:
-    """(見出し, 行, 注意点) を返す"""
+def build_export(opts: dict, fmt: dict, typed: bool = False) -> tuple[list[str], list[list], dict]:
+    """(見出し, 行, 注意点) を返す。typed=True なら数値の列を数値のまま返す(Excel用)"""
     targets = export_targets(opts["target"], opts["start"], opts["last"])
     records = [r for _, rs in targets for r in rs]
     notes = {
@@ -444,7 +492,7 @@ def build_export(opts: dict, fmt: dict) -> tuple[list[str], list[list[str]], dic
         edited = {rid for (rid,) in db.session.query(RecordEdit.record_id)
                   .filter(RecordEdit.record_id.in_(ids)).distinct()} if ids else set()
         values = [export.detail_values(r, edited) for r in records]
-    header, rows = export.build_table(opts["kind"], values, fmt)
+    header, rows = export.build_table(opts["kind"], values, fmt, typed=typed)
     return header, rows, notes
 
 
@@ -473,6 +521,24 @@ def admin_export_csv():
     data = export.to_csv(header if fmt["header_row"] else None, rows, fmt["encoding"])
     return Response(data, headers={"Content-Type": f"text/csv; charset={charset}",
                                    "Content-Disposition": f"attachment; filename={filename}"})
+
+
+@app.route("/admin/export.xlsx")
+@admin_required
+def admin_export_xlsx():
+    """Excel出力。選んだ期間・従業員の明細と集計を別シートにする(出力する内容の選択に関係なく両方)"""
+    opts, fmt = read_export_args(), export_format()
+    if opts["error"]:
+        flash(opts["error"], "danger")
+        return redirect(url_for("admin_export", **request.args))
+    sheets = []
+    for kind in EXPORT_KINDS:
+        header, rows, _ = build_export({**opts, "kind": kind}, fmt, typed=True)
+        sheets.append((EXPORT_SHEET_NAMES[kind], header, rows))
+    filename = f"kintai_{opts['start']:%Y%m%d}-{opts['last']:%Y%m%d}.xlsx"
+    return Response(export.to_xlsx(sheets), headers={
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": f"attachment; filename={filename}"})
 
 
 def read_format_form() -> tuple[dict, str | None]:
@@ -534,6 +600,28 @@ def admin_export_format():
                            encodings=export.ENCODINGS, date_formats=export.DATE_FORMATS,
                            clock_formats=export.CLOCK_FORMATS, units=export.DURATION_UNITS,
                            flag_styles=export.FLAG_STYLES)
+
+
+# ---------- 管理者: 設定(A8) ----------
+
+WEEKDAY_LABELS = ("月", "火", "水", "木", "金", "土", "日")
+
+
+@app.route("/admin/settings", methods=["GET", "POST"])
+@admin_required
+def admin_settings():
+    if request.method == "POST":
+        chosen = sorted({int(v) for v in request.form.getlist("closed_weekdays")
+                         if v.isdigit() and 0 <= int(v) <= 6})
+        if len(chosen) == 7:
+            flash("すべての曜日を定休日にはできません", "danger")
+        else:
+            Setting.set("closed_weekdays", ",".join(map(str, chosen)))
+            db.session.commit()
+            labels = "、".join(WEEKDAY_LABELS[i] for i in chosen) or "なし"
+            flash(f"定休日を保存しました(定休日: {labels})", "success")
+            return redirect(url_for("admin_settings"))
+    return render_template("admin_settings.html", weekdays=WEEKDAY_LABELS, closed=closed_weekdays())
 
 
 # ---------- 管理者: アカウント管理(A6/A7) ----------
@@ -794,13 +882,18 @@ def admin_feedback_csv():
 # ---------- 初期データ ----------
 
 @app.cli.command("init-db")
-@click.option("--demo", is_flag=True, help="動作確認用の従業員も作る")
-def init_db(demo):
-    """テーブルを作り、管理者アカウント(admin / admin)を作る。既存のDBには不足している列を追加する"""
+@click.option("--demo", is_flag=True, help="動作確認用の従業員も作る(管理者のパスワードは admin。手動テスト用)")
+@click.option("--admin-password", help="作る管理者のパスワード。省略するとランダムに決めて表示する")
+def init_db(demo, admin_password):
+    """テーブルを作り、管理者アカウント(ID: admin)を作る。既存のDBには不足している列を追加する"""
     db.create_all()
     for name in add_missing_columns():
         click.echo(f"列を追加: {name}")
-    accounts = [dict(login_id="admin", name="管理者", role=ROLE_ADMIN, password="admin")]
+    if admin_password is None:
+        admin_password = "admin" if demo else secrets.token_urlsafe(6)
+    if len(admin_password) < PASSWORD_MIN_LENGTH:
+        raise click.UsageError(f"パスワードは{PASSWORD_MIN_LENGTH}文字以上にしてください")
+    accounts = [dict(login_id="admin", name="管理者", role=ROLE_ADMIN, password=admin_password)]
     if demo:
         accounts += [
             dict(login_id="yamada", name="山田", employee_code="0001", employment_type=FULLTIME,
@@ -820,8 +913,53 @@ def init_db(demo):
         click.echo(f"作成: {user.name}(ID: {user.login_id} / パスワード: {password}"
                    + (f" / 暗証番号: {pin}" if pin else "") + ")")
     db.session.commit()
-    click.echo("初期化しました")
+    click.echo("初期化しました。管理者のパスワードはログイン後にアカウント画面で変更できます")
+
+
+def backup_database(dest_dir: str | None = None, keep: int = 30) -> str | None:
+    """SQLiteのDBを instance/backups/koeki_YYYYmmdd_HHMMSS.db にコピーし、古いものは keep 個を残して消す。
+    使用中でも安全にコピーできる sqlite3 のバックアップ機能を使う。SQLite以外なら何もせず None"""
+    src = db.engine.url.database
+    if db.engine.url.get_backend_name() != "sqlite" or not src:
+        return None
+    dest_dir = dest_dir or os.path.join(app.instance_path, "backups")
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, f"koeki_{datetime.now():%Y%m%d_%H%M%S}.db")
+    s, d = sqlite3.connect(src), sqlite3.connect(dest)
+    try:
+        s.backup(d)
+    finally:
+        s.close()
+        d.close()
+    old = sorted(f for f in os.listdir(dest_dir) if f.startswith("koeki_") and f.endswith(".db"))
+    for name in old[:-keep] if keep > 0 else []:
+        os.remove(os.path.join(dest_dir, name))
+    return dest
+
+
+@app.cli.command("set-password")
+@click.argument("login_id")
+@click.password_option(prompt="新しいパスワード", confirmation_prompt="もう一度")
+def set_password(login_id, password):
+    """アカウントのパスワードを再設定する(管理者のパスワードを忘れたとき用)。ロック中・退職中でも使える"""
+    user = User.query.filter_by(login_id=login_id).first()
+    if user is None:
+        raise click.UsageError(f"ログインID {login_id} のアカウントはありません")
+    if len(password) < PASSWORD_MIN_LENGTH:
+        raise click.UsageError(f"パスワードは{PASSWORD_MIN_LENGTH}文字以上にしてください")
+    user.set_password(password)
+    db.session.commit()
+    click.echo(f"{user.name}さん(ID: {login_id})のパスワードを変更しました")
+
+
+@app.cli.command("backup-db")
+@click.option("--keep", default=30, show_default=True, help="残すバックアップの数")
+def backup_db(keep):
+    """DBのバックアップを instance/backups に作る"""
+    path = backup_database(keep=keep)
+    click.echo(f"バックアップしました: {path}" if path else "SQLite以外のDBはバックアップできません")
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # 開発用。デバッグ表示(エラー時にソースコードが見える)は FLASK_DEBUG=1 のときだけ。工場での運用は serve.py
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

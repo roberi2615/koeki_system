@@ -10,8 +10,9 @@ from datetime import date, datetime
 _db_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # WindowsではDBファイルが使用中で消せないことがある
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(_db_dir.name, "test.db")
 
+import export  # noqa: E402
 from app import app  # noqa: E402  環境変数を設定してから読み込む
-from models import FULLTIME, PARTTIME, ROLE_ADMIN, RecordEdit, TimeRecord, User, db  # noqa: E402
+from models import FULLTIME, PARTTIME, ROLE_ADMIN, RecordEdit, Setting, TimeRecord, User, db  # noqa: E402
 
 
 def read_csv(data: bytes, encoding: str) -> list[list[str]]:
@@ -100,6 +101,46 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(by_name["山田"][2:], ["3", "1", "1", "19:00"])
         self.assertEqual(by_name["鈴木"][2:], ["1", "0", "0", "4:00"])  # 退勤なしの日は数えない
         self.assertEqual(by_name["佐藤"][2:], ["0", "0", "0", "0:00"])
+
+    # ---------- Excel出力 ----------
+
+    def get_xlsx(self, **params):
+        from openpyxl import load_workbook
+        res = self.client.get("/admin/export.xlsx", query_string=params)
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("spreadsheetml", res.headers["Content-Type"])
+        return load_workbook(io.BytesIO(res.data))
+
+    def test_xlsx_has_detail_and_summary_sheets(self):
+        wb = self.get_xlsx(kind="summary", period="month", month="2026-10")  # 内容の選択に関係なく両方
+        self.assertEqual(wb.sheetnames, ["明細", "集計"])
+        detail = [[c.value for c in r] for r in wb["明細"].iter_rows()]
+        self.assertEqual(detail[0][:3], ["社員番号", "氏名", "日付"])
+        self.assertEqual(len(detail), 6)  # 見出し + 10月の5件
+        # 社員番号・時刻は文字列のまま(0001 が 1 に、09:00 が時刻に変わらない)
+        self.assertEqual(detail[1], ["0001", "山田", "2026/10/01", "09:00", "18:00", "1:00", "8:00", "0", "0"])
+        summary = {r[1]: r for r in ([c.value for c in r] for r in wb["集計"].iter_rows(min_row=2))}
+        self.assertEqual(summary["山田"][2:], [3, 1, 1, "19:00"])  # 日数は数値
+
+    def test_xlsx_minutes_are_numbers_and_formula_text_is_not_a_formula(self):
+        r = TimeRecord.query.filter_by(user_id=self.yamada.id, work_date=date(2026, 10, 4)).one()
+        r.note = "=1+1"
+        fmt = export.load_format("")
+        fmt["detail"] = [{"key": "name"}, {"key": "work", "unit": "minutes"}, {"key": "note"}]
+        fmt["summary"] = [{"key": "name"}, {"key": "total", "unit": "decimal"}]
+        Setting.set("export_format", export.dump_format(fmt))
+        db.session.commit()
+        wb = self.get_xlsx(period="month", month="2026-10", target="user:%d" % self.yamada.id)
+        rows = [[c.value for c in r] for r in wb["明細"].iter_rows(min_row=2)]
+        self.assertEqual(rows[0][1], 480)
+        cell = wb["明細"].cell(row=4, column=3)
+        self.assertEqual((cell.value, cell.data_type), ("=1+1", "s"))
+        self.assertEqual(wb["集計"].cell(row=2, column=2).value, 19.0)
+
+    def test_xlsx_period_error_redirects(self):
+        res = self.client.get("/admin/export.xlsx", query_string={"period": "range", "start": "2026-10-05",
+                                                                  "end": "2026-10-01"})
+        self.assertEqual(res.status_code, 302)
 
     def test_range_across_months(self):
         rows = read_csv(self.get_csv(kind="detail", period="range", start="2026-10-31", end="2026-11-30",
