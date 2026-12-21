@@ -5,6 +5,7 @@
 <div class="text-center py-5">
   <p class="display-5">{{ user.name }}さん</p>
   <p class="display-3 fw-bold">{{ time.hour }}:{{ '%02d' % time.minute }} {{ label }}しました</p>
+  {% if worked is not none %}<p class="fs-3">今日の勤務時間 {{ worked | hm }}(お疲れさまでした)</p>{% endif %}
   <a href="{{ url_for('kiosk') }}" class="btn btn-link mt-4">トップへ戻る(5秒後に自動で戻ります)</a>
 </div>
 {% endblock %}

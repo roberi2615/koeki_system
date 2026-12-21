@@ -176,11 +176,22 @@ def summary_values(user, records, start: date, last: date) -> dict:
     }
 
 
-def build_table(kind: str, values: list[dict], fmt: dict) -> tuple[list[str], list[list[str]]]:
-    """(見出し, 行) を出力形式に合わせて作る"""
+def typed_value(value, col: dict, kind: str, fmt: dict):
+    """Excel用。日数と、単位が「分」「時間の小数」の時間は数値のまま(足し算できるように)、それ以外は文字列"""
+    col_type = COLUMNS[kind][col["key"]][1]
+    if col_type == "number":
+        return value
+    if col_type == "duration" and value is not None and col["unit"] in ("minutes", "decimal"):
+        return int(value) if col["unit"] == "minutes" else float(format_duration(value, "decimal"))
+    return format_value(value, col, kind, fmt)
+
+
+def build_table(kind: str, values: list[dict], fmt: dict, typed: bool = False) -> tuple[list[str], list[list]]:
+    """(見出し, 行) を出力形式に合わせて作る。typed=True なら数値の列を数値で返す(Excel用)"""
     cols = fmt[kind]
+    conv = typed_value if typed else format_value
     header = [c["header"] for c in cols]
-    rows = [[format_value(v[c["key"]], c, kind, fmt) for c in cols] for v in values]
+    rows = [[conv(v[c["key"]], c, kind, fmt) for c in cols] for v in values]
     return header, rows
 
 
@@ -194,3 +205,36 @@ def to_csv(header: list[str] | None, rows: list[list], encoding: str) -> bytes:
         writer.writerow(header)
     writer.writerows(rows)
     return out.getvalue().encode(encoding, errors="replace")
+
+
+def to_xlsx(sheets: list[tuple[str, list[str], list[list]]]) -> bytes:
+    """Excel(.xlsx)のバイト列。sheets: (シート名, 見出し, 行) の並び。見出し行は常に出し、1行目を固定する
+
+    文字列のセルは文字列として書く(社員番号 0001 や 09:00 が数値・時刻に変わらないように)
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    for title, header, rows in sheets:
+        ws = wb.create_sheet(title)
+        ws.append(header)
+        for cell in ws[1]:
+            cell.data_type = "s"
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill("solid", fgColor="DDEBF7")
+        for row in rows:
+            ws.append(row)
+        for cell in (c for r in ws.iter_rows(min_row=2) for c in r):
+            if isinstance(cell.value, str):
+                cell.number_format = "@"
+                cell.data_type = "s"  # 備考が「=」で始まっても数式として扱わない
+        for i, h in enumerate(header, start=1):
+            width = max([len(str(h))] + [len(str(r[i - 1])) for r in rows if r[i - 1] is not None])
+            ws.column_dimensions[get_column_letter(i)].width = min(40, width * 2 + 2)  # 全角を見込んで2倍
+        ws.freeze_panes = "A2"
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()

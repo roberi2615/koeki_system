@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}設定{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">設定</h1>
+
+<form method="post" class="card card-body mb-3" style="max-width: 40rem">
+  <h2 class="h6">定休日</h2>
+  <div class="d-flex flex-wrap gap-3 mb-2">
+    {% for label in weekdays %}
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" name="closed_weekdays" value="{{ loop.index0 }}"
+             id="wd-{{ loop.index0 }}" {% if loop.index0 in closed %}checked{% endif %}>
+      <label class="form-check-label" for="wd-{{ loop.index0 }}">{{ label }}曜日</label>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="form-text mb-3">
+    定休日に出勤の打刻をすると、その記録に「休日出勤」の印が自動で付きます。管理者が記録を追加するときも、定休日なら最初から印が付いた状態になります。
+    変更はこれからの打刻にだけ反映され、すでにある記録の印は変わりません(必要なら勤務一覧から修正してください)。
+  </p>
+  <div><button class="btn btn-primary">保存</button></div>
+</form>
+
+<div class="card card-body" style="max-width: 40rem">
+  <h2 class="h6">ほかの設定</h2>
+  <ul class="mb-0">
+    <li><a href="{{ url_for('admin_export_format') }}">データ出力の形式</a>(給与ソフトの取込フォーマットに合わせる)</li>
+    <li><a href="{{ url_for('admin_users') }}">アカウント</a>(従業員の追加、パスワード・暗証番号の再設定、退職)</li>
+  </ul>
+</div>
+{% endblock %}
